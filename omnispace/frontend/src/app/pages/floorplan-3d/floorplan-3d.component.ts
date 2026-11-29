@@ -5,15 +5,93 @@ import { Router, RouterLink } from '@angular/router';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { FloorPlanWall } from '../../core/models/design-project.model';
+import { PlacedFurniture } from '../../core/models/furniture-item.model';
 import { AuthService } from '../../core/services/auth.service';
 import { DesignService } from '../../core/services/design.service';
 import {
   compressImageBlob,
   extractClipboardImageFromEvent,
+  generateSampleFloorPlanDataUrl,
   parseFloorPlanDataUrl,
-  readClipboardImage
+  readClipboardImage,
+  RoomZone
 } from '../../core/utils/floor-plan-parser';
 import { disposeObject } from '../../core/utils/three-resources';
+
+type HouseThemeKey = 'VIBRANT' | 'MEDITERRANEAN' | 'NORDIC' | 'NIGHT';
+
+interface HouseTheme {
+  name: string;
+  swatch: string;
+  sky: number;
+  floor: number;
+  wall: string;
+  trim: number;
+  rooms: Record<RoomZone['kind'], { floor: number; accent: number; hex: string }>;
+}
+
+const HOUSE_THEMES: Record<HouseThemeKey, HouseTheme> = {
+  VIBRANT: {
+    name: 'Vibrant Dollhouse',
+    swatch: 'linear-gradient(135deg, #f97316, #ec4899, #8b5cf6)',
+    sky: 0xdbeafe,
+    floor: 0xe6ccb2,
+    wall: '#FFF8F0',
+    trim: 0xfb923c,
+    rooms: {
+      living: { floor: 0xfde68a, accent: 0xf97316, hex: '#fbbf24' },
+      bedroom: { floor: 0xddd6fe, accent: 0x8b5cf6, hex: '#a78bfa' },
+      kitchen: { floor: 0xbbf7d0, accent: 0x10b981, hex: '#34d399' },
+      study: { floor: 0xfecdd3, accent: 0xf43f5e, hex: '#fb7185' },
+      bath: { floor: 0xa5f3fc, accent: 0x06b6d4, hex: '#22d3ee' }
+    }
+  },
+  MEDITERRANEAN: {
+    name: 'Warm Sunlit Villa',
+    swatch: 'linear-gradient(135deg, #ea580c, #eab308, #14b8a6)',
+    sky: 0xfef3c7,
+    floor: 0xd9b99b,
+    wall: '#FEF2E4',
+    trim: 0xc2410c,
+    rooms: {
+      living: { floor: 0xfed7aa, accent: 0xea580c, hex: '#fb923c' },
+      bedroom: { floor: 0xfef08a, accent: 0xca8a04, hex: '#facc15' },
+      kitchen: { floor: 0x99f6e4, accent: 0x0d9488, hex: '#2dd4bf' },
+      study: { floor: 0xfecaca, accent: 0xdc2626, hex: '#f87171' },
+      bath: { floor: 0xbae6fd, accent: 0x0284c7, hex: '#38bdf8' }
+    }
+  },
+  NORDIC: {
+    name: 'Nordic Pastel',
+    swatch: 'linear-gradient(135deg, #60a5fa, #34d399, #a78bfa)',
+    sky: 0xe0f2fe,
+    floor: 0xe5d3b3,
+    wall: '#F8FAFC',
+    trim: 0x64748b,
+    rooms: {
+      living: { floor: 0xdbeafe, accent: 0x3b82f6, hex: '#60a5fa' },
+      bedroom: { floor: 0xe9d5ff, accent: 0x9333ea, hex: '#c084fc' },
+      kitchen: { floor: 0xd1fae5, accent: 0x059669, hex: '#34d399' },
+      study: { floor: 0xfce7f3, accent: 0xdb2777, hex: '#f472b6' },
+      bath: { floor: 0xcffafe, accent: 0x0891b2, hex: '#22d3ee' }
+    }
+  },
+  NIGHT: {
+    name: 'Twilight Lounge',
+    swatch: 'linear-gradient(135deg, #1e1b4b, #7c3aed, #ec4899)',
+    sky: 0x0f172a,
+    floor: 0x334155,
+    wall: '#E2E8F0',
+    trim: 0x8b5cf6,
+    rooms: {
+      living: { floor: 0x4c1d95, accent: 0xa855f7, hex: '#a855f7' },
+      bedroom: { floor: 0x312e81, accent: 0x6366f1, hex: '#818cf8' },
+      kitchen: { floor: 0x064e3b, accent: 0x10b981, hex: '#34d399' },
+      study: { floor: 0x831843, accent: 0xec4899, hex: '#f472b6' },
+      bath: { floor: 0x164e63, accent: 0x06b6d4, hex: '#22d3ee' }
+    }
+  }
+};
 
 @Component({
   selector: 'app-floorplan-3d',
@@ -24,23 +102,34 @@ import { disposeObject } from '../../core/utils/three-resources';
 })
 export class Floorplan3dComponent implements AfterViewInit, OnDestroy {
   @ViewChild('viewportRef') viewportRef!: ElementRef<HTMLDivElement>;
+  @ViewChild('minimapCanvas') minimapRef?: ElementRef<HTMLCanvasElement>;
 
   private cdr = inject(ChangeDetectorRef);
   private designService = inject(DesignService);
   private auth = inject(AuthService);
   private router = inject(Router);
 
-  projectName = '2D Floor Plan Walkthrough';
+  projectName = 'Colorful 3D House';
   floorPlanImage = '';
   walls: FloorPlanWall[] = [];
+  rooms: RoomZone[] = [];
   roomWidthFt = 36;
-  roomLengthFt = 26;
+  roomLengthFt = 27;
   ceilingHeightFt = 10;
-  wallColor = '#F1F5F9';
-  floorPlanOpacity = 0.85;
+  wallColor = '#FFF8F0';
+  floorPlanOpacity = 0.55;
   threshold = 140;
 
-  viewMode: 'WALKTHROUGH' | 'ORBIT' | 'TOP' = 'WALKTHROUGH';
+  themeKey: HouseThemeKey = 'VIBRANT';
+  themeList: { key: HouseThemeKey; name: string; swatch: string }[] = (Object.keys(HOUSE_THEMES) as HouseThemeKey[]).map(key => ({
+    key,
+    name: HOUSE_THEMES[key].name,
+    swatch: HOUSE_THEMES[key].swatch
+  }));
+
+  autoFurnish = true;
+  dollhouseCutaway = true;
+  viewMode: 'WALKTHROUGH' | 'ORBIT' | 'TOP' = 'ORBIT';
   autoTour = false;
   dragOver = false;
   saving = false;
@@ -52,6 +141,8 @@ export class Floorplan3dComponent implements AfterViewInit, OnDestroy {
   private renderer: any;
   private controls: any;
   private roomGroup: any;
+  private hemiLight: any;
+  private sunLight: any;
   private animId = 0;
   private resizeObserver?: ResizeObserver;
   private destroyed = false;
@@ -88,7 +179,10 @@ export class Floorplan3dComponent implements AfterViewInit, OnDestroy {
 
   ngAfterViewInit() {
     setTimeout(() => {
-      if (!this.destroyed) this.initThree();
+      if (!this.destroyed) {
+        this.initThree();
+        void this.loadSample('APARTMENT');
+      }
     }, 0);
   }
 
@@ -137,6 +231,27 @@ export class Floorplan3dComponent implements AfterViewInit, OnDestroy {
     this.walkKeys.clear();
   }
 
+  async loadSample(preset: 'APARTMENT' | 'VILLA' | 'STUDIO') {
+    const names = { APARTMENT: '2BHK Modern Apartment', VILLA: 'Luxury Sunlit Villa', STUDIO: 'Open Studio Loft' };
+    this.projectName = names[preset];
+    this.floorPlanImage = generateSampleFloorPlanDataUrl(preset);
+    await this.reanalyze(true);
+    this.setViewMode('ORBIT');
+    this.status = `Loaded ${names[preset]} (${this.rooms.length} rooms, ${this.walls.length} walls). Try Walkthrough or Auto-Tour!`;
+    this.cdr.markForCheck();
+  }
+
+  setTheme(key: HouseThemeKey) {
+    this.themeKey = key;
+    this.wallColor = HOUSE_THEMES[key].wall;
+    if (this.scene) {
+      this.scene.background = new THREE.Color(HOUSE_THEMES[key].sky);
+      if (this.hemiLight) this.hemiLight.intensity = key === 'NIGHT' ? 0.35 : 0.75;
+      if (this.sunLight) this.sunLight.intensity = key === 'NIGHT' ? 0.45 : 0.95;
+    }
+    this.buildRoom();
+  }
+
   async onFileSelected(event: Event) {
     const input = event.target as HTMLInputElement;
     const file = input.files?.[0];
@@ -156,12 +271,12 @@ export class Floorplan3dComponent implements AfterViewInit, OnDestroy {
     try {
       const blob = await readClipboardImage();
       if (!blob) {
-        this.error = 'No image found in clipboard. Copy an image first or press Ctrl+V.';
+        this.error = 'No image found in clipboard. Copy a floor plan first or press Ctrl+V.';
         return;
       }
       await this.processBlob(blob);
     } catch (err: any) {
-      this.error = err?.message || 'Clipboard permission denied. Press Ctrl+V to paste directly.';
+      this.error = err?.message || 'Clipboard access denied. Press Ctrl+V to paste directly.';
     } finally {
       this.cdr.markForCheck();
     }
@@ -169,14 +284,14 @@ export class Floorplan3dComponent implements AfterViewInit, OnDestroy {
 
   private async processBlob(blob: Blob) {
     this.error = '';
-    this.status = 'Analyzing 2D floor plan…';
+    this.status = 'Detecting walls & room zones…';
     this.cdr.markForCheck();
     try {
       const compressed = await compressImageBlob(blob);
       this.floorPlanImage = compressed.data;
       await this.reanalyze(true);
-      this.setViewMode('WALKTHROUGH');
-      this.status = `Generated ${this.walls.length} 3D walls — walk around using WASD or drag to look.`;
+      this.setViewMode('ORBIT');
+      this.status = `Built 3D house: ${this.rooms.length} colorful rooms & ${this.walls.length} walls.`;
     } catch (err: any) {
       this.error = err?.message || 'Could not process this floor plan image.';
       this.status = '';
@@ -189,36 +304,41 @@ export class Floorplan3dComponent implements AfterViewInit, OnDestroy {
     if (!this.floorPlanImage) return;
     const parsed = await parseFloorPlanDataUrl(this.floorPlanImage, this.threshold);
     this.walls = parsed.walls;
+    this.rooms = parsed.rooms;
     if (updateDimensions) {
       this.roomWidthFt = parsed.suggestedWidthFt;
       this.roomLengthFt = parsed.suggestedLengthFt;
     }
     this.buildRoom();
+    this.drawMinimap();
     this.cdr.markForCheck();
   }
 
   clearPlan() {
     this.floorPlanImage = '';
     this.walls = [];
+    this.rooms = [];
     this.error = '';
     this.status = '';
     this.autoTour = false;
     this.buildRoom();
+    this.drawMinimap();
   }
 
   setViewMode(mode: 'WALKTHROUGH' | 'ORBIT' | 'TOP') {
     this.viewMode = mode;
     this.walkKeys.clear();
     if (mode !== 'WALKTHROUGH') this.autoTour = false;
+    this.buildRoom();
     if (!this.camera || !this.controls) return;
 
     if (mode === 'WALKTHROUGH') {
       this.camera.fov = 68;
       this.camera.updateProjectionMatrix();
       this.controls.enabled = false;
-      this.camera.position.set(0, 5.5, this.roomLengthFt * 0.35);
+      this.camera.position.set(0, 5.2, this.roomLengthFt * 0.34);
       this.yaw = 0;
-      this.pitch = -0.05;
+      this.pitch = -0.04;
       this.camera.rotation.order = 'YXZ';
       this.camera.rotation.set(this.pitch, this.yaw, 0);
     } else {
@@ -226,14 +346,15 @@ export class Floorplan3dComponent implements AfterViewInit, OnDestroy {
       this.camera.updateProjectionMatrix();
       this.controls.enabled = true;
       if (mode === 'ORBIT') {
-        this.camera.position.set(this.roomWidthFt * 0.65, this.ceilingHeightFt * 1.8, this.roomLengthFt * 0.85);
-        this.controls.target.set(0, 2, 0);
+        this.camera.position.set(this.roomWidthFt * 0.62, this.ceilingHeightFt * 2.1, this.roomLengthFt * 0.85);
+        this.controls.target.set(0, 1.5, 0);
       } else {
-        this.camera.position.set(0, Math.max(this.roomWidthFt, this.roomLengthFt) * 1.2, 0.01);
+        this.camera.position.set(0, Math.max(this.roomWidthFt, this.roomLengthFt) * 1.25, 0.01);
         this.controls.target.set(0, 0, 0);
       }
       this.controls.update();
     }
+    this.drawMinimap();
   }
 
   walkStep(forward: number, strafe: number) {
@@ -254,6 +375,10 @@ export class Floorplan3dComponent implements AfterViewInit, OnDestroy {
     this.autoTour = !this.autoTour;
   }
 
+  roomBadgeColor(kind: RoomZone['kind']): string {
+    return HOUSE_THEMES[this.themeKey].rooms[kind].hex;
+  }
+
   saveAndOpenInStudio() {
     if (!this.floorPlanImage) return;
     if (!this.auth.currentUser()) {
@@ -262,8 +387,37 @@ export class Floorplan3dComponent implements AfterViewInit, OnDestroy {
     }
     this.saving = true;
     this.error = '';
+
+    const placedFurniture: PlacedFurniture[] = this.autoFurnish
+      ? this.rooms.map((room, idx) => {
+          const cx = (room.x + room.width / 2) * 100;
+          const cy = (room.z + room.depth / 2) * 100;
+          const map: Record<RoomZone['kind'], { id: string; name: string; cat: string; w: number; h: number }> = {
+            living: { id: 'sofa-1', name: 'Sofa Lounge', cat: 'Living Room', w: 6, h: 3 },
+            bedroom: { id: 'bed-1', name: 'Queen Bed', cat: 'Bedroom', w: 5.5, h: 6.5 },
+            kitchen: { id: 'table-1', name: 'Dining Table', cat: 'Kitchen', w: 5, h: 3.5 },
+            study: { id: 'desk-1', name: 'Work Desk', cat: 'Office', w: 4.5, h: 2.5 },
+            bath: { id: 'decor-1', name: 'Bath Vanity', cat: 'Bathroom', w: 3.5, h: 2 }
+          };
+          const spec = map[room.kind];
+          return {
+            instanceId: `auto-${idx}-${Date.now()}`,
+            furnitureId: spec.id,
+            name: spec.name,
+            category: spec.cat,
+            x: cx,
+            y: cy,
+            width: Math.min(spec.w, Math.max(1.5, room.width * this.roomWidthFt * 0.6)),
+            height: Math.min(spec.h, Math.max(1.5, room.depth * this.roomLengthFt * 0.6)),
+            rotation: 0,
+            color: this.roomBadgeColor(room.kind),
+            viewMode: 'TOP_DOWN'
+          };
+        })
+      : [];
+
     this.designService.saveDesign({
-      name: this.projectName.trim() || '2D Floor Plan Walkthrough',
+      name: this.projectName.trim() || 'Colorful 3D House',
       roomWidth: this.roomWidthFt,
       roomHeight: this.roomLengthFt,
       ceilingHeight: this.ceilingHeightFt,
@@ -274,7 +428,7 @@ export class Floorplan3dComponent implements AfterViewInit, OnDestroy {
       floorPlanImage: this.floorPlanImage,
       floorPlanOpacity: this.floorPlanOpacity,
       floorPlanWalls: this.walls,
-      placedFurniture: []
+      placedFurniture
     }).subscribe({
       next: saved => {
         this.saving = false;
@@ -293,14 +447,16 @@ export class Floorplan3dComponent implements AfterViewInit, OnDestroy {
     if (!container) return;
     const w = container.clientWidth || 800;
     const h = container.clientHeight || 600;
+    const theme = HOUSE_THEMES[this.themeKey];
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x111a14);
+    this.scene.background = new THREE.Color(theme.sky);
 
-    this.camera = new THREE.PerspectiveCamera(68, w / h, 0.1, 1000);
+    this.camera = new THREE.PerspectiveCamera(45, w / h, 0.1, 1000);
     this.renderer = new THREE.WebGLRenderer({ antialias: true });
     this.renderer.setSize(w, h);
     this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     container.innerHTML = '';
     container.appendChild(this.renderer.domElement);
@@ -309,15 +465,17 @@ export class Floorplan3dComponent implements AfterViewInit, OnDestroy {
     this.controls.enableDamping = true;
     this.controls.maxPolarAngle = Math.PI / 2 - 0.04;
 
-    this.scene.add(new THREE.AmbientLight(0xffffff, 0.72));
-    const sun = new THREE.DirectionalLight(0xfff8e7, 0.9);
-    sun.position.set(18, 28, 16);
-    sun.castShadow = true;
-    sun.shadow.mapSize.set(2048, 2048);
-    this.scene.add(sun);
+    this.hemiLight = new THREE.HemisphereLight(0xffffff, 0xfde68a, 0.75);
+    this.scene.add(this.hemiLight);
+
+    this.sunLight = new THREE.DirectionalLight(0xfffbeb, 0.95);
+    this.sunLight.position.set(20, 32, 18);
+    this.sunLight.castShadow = true;
+    this.sunLight.shadow.mapSize.set(2048, 2048);
+    this.scene.add(this.sunLight);
 
     this.buildRoom();
-    this.setViewMode('WALKTHROUGH');
+    this.setViewMode('ORBIT');
 
     const el = this.renderer.domElement;
     el.addEventListener('pointerdown', this.onPointerDown);
@@ -346,8 +504,8 @@ export class Floorplan3dComponent implements AfterViewInit, OnDestroy {
           this.tourTime += dt * 0.45;
           const rx = Math.max(2, this.roomWidthFt * 0.34);
           const rz = Math.max(2, this.roomLengthFt * 0.34);
-          this.camera.position.set(rx * Math.sin(this.tourTime), 5.5, rz * Math.sin(this.tourTime * 0.7));
-          this.camera.lookAt(rx * Math.sin(this.tourTime + 0.08), 4.8, rz * Math.sin((this.tourTime + 0.08) * 0.7));
+          this.camera.position.set(rx * Math.sin(this.tourTime), 5.2, rz * Math.sin(this.tourTime * 0.7));
+          this.camera.lookAt(rx * Math.sin(this.tourTime + 0.08), 4.6, rz * Math.sin((this.tourTime + 0.08) * 0.7));
         } else {
           const speed = 11 * dt;
           let f = 0, s = 0;
@@ -357,6 +515,7 @@ export class Floorplan3dComponent implements AfterViewInit, OnDestroy {
           if (this.walkKeys.has('a') || this.walkKeys.has('arrowleft')) s -= speed;
           if (f || s) this.walkStep(f, s);
         }
+        this.drawMinimap();
       } else {
         this.controls.update();
       }
@@ -365,28 +524,132 @@ export class Floorplan3dComponent implements AfterViewInit, OnDestroy {
     tick();
   }
 
+  private addRoomFurniture(room: RoomZone, w: number, l: number, palette: { floor: number; accent: number }) {
+    const rw = room.width * w;
+    const rd = room.depth * l;
+    const cx = (room.x + room.width / 2 - 0.5) * w;
+    const cz = (room.z + room.depth / 2 - 0.5) * l;
+    if (rw < 3 || rd < 3) return;
+
+    const group = new THREE.Group();
+    group.position.set(cx, 0, cz);
+
+    // Colorful area rug
+    const rug = new THREE.Mesh(
+      new THREE.BoxGeometry(rw * 0.62, 0.05, rd * 0.62),
+      new THREE.MeshStandardMaterial({ color: palette.accent, roughness: 0.9 })
+    );
+    rug.position.y = 0.03;
+    rug.receiveShadow = true;
+    group.add(rug);
+
+    const woodMat = new THREE.MeshStandardMaterial({ color: 0x92400e, roughness: 0.6 });
+    const whiteMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.45 });
+    const accentMat = new THREE.MeshStandardMaterial({ color: palette.accent, roughness: 0.55 });
+
+    if (room.kind === 'living') {
+      const sofa = new THREE.Mesh(new THREE.BoxGeometry(Math.min(5.5, rw * 0.55), 1.6, 2.2), accentMat);
+      sofa.position.set(0, 0.8, -rd * 0.16);
+      sofa.castShadow = true;
+      group.add(sofa);
+      const table = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.9, 1.5), woodMat);
+      table.position.set(0, 0.45, rd * 0.12);
+      table.castShadow = true;
+      group.add(table);
+    } else if (room.kind === 'bedroom') {
+      const frame = new THREE.Mesh(new THREE.BoxGeometry(Math.min(4.8, rw * 0.55), 0.7, Math.min(5.8, rd * 0.55)), woodMat);
+      frame.position.set(0, 0.35, 0);
+      frame.castShadow = true;
+      group.add(frame);
+      const duvet = new THREE.Mesh(new THREE.BoxGeometry(Math.min(4.5, rw * 0.5), 0.5, Math.min(4.2, rd * 0.4)), accentMat);
+      duvet.position.set(0, 0.85, 0.4);
+      duvet.castShadow = true;
+      group.add(duvet);
+      const pillow = new THREE.Mesh(new THREE.BoxGeometry(Math.min(3.6, rw * 0.4), 0.35, 1.0), whiteMat);
+      pillow.position.set(0, 0.95, -Math.min(2.0, rd * 0.2));
+      group.add(pillow);
+    } else if (room.kind === 'kitchen') {
+      const counter = new THREE.Mesh(new THREE.BoxGeometry(Math.min(5.2, rw * 0.6), 2.6, 1.8), whiteMat);
+      counter.position.set(0, 1.3, -rd * 0.22);
+      counter.castShadow = true;
+      group.add(counter);
+      const top = new THREE.Mesh(new THREE.BoxGeometry(Math.min(5.3, rw * 0.62), 0.15, 1.9), accentMat);
+      top.position.set(0, 2.65, -rd * 0.22);
+      group.add(top);
+    } else if (room.kind === 'study') {
+      const desk = new THREE.Mesh(new THREE.BoxGeometry(Math.min(4.2, rw * 0.55), 2.2, 2.0), woodMat);
+      desk.position.set(0, 1.1, 0);
+      desk.castShadow = true;
+      group.add(desk);
+    } else {
+      const vanity = new THREE.Mesh(new THREE.BoxGeometry(Math.min(3.4, rw * 0.5), 2.1, 1.6), whiteMat);
+      vanity.position.set(0, 1.05, -rd * 0.2);
+      vanity.castShadow = true;
+      group.add(vanity);
+    }
+
+    // Corner indoor plant in larger rooms
+    if (rw > 5 && rd > 5) {
+      const pot = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.35, 0.8, 12), woodMat);
+      pot.position.set(rw * 0.32, 0.4, rd * 0.3);
+      group.add(pot);
+      const leaves = new THREE.Mesh(
+        new THREE.SphereGeometry(0.75, 12, 12),
+        new THREE.MeshStandardMaterial({ color: 0x22c55e, roughness: 0.7 })
+      );
+      leaves.position.set(rw * 0.32, 1.35, rd * 0.3);
+      leaves.castShadow = true;
+      group.add(leaves);
+    }
+
+    this.roomGroup.add(group);
+  }
+
   buildRoom() {
     if (!this.scene) return;
     if (this.roomGroup) disposeObject(this.roomGroup);
     this.roomGroup = new THREE.Group();
 
+    const theme = HOUSE_THEMES[this.themeKey];
     const w = this.roomWidthFt;
     const l = this.roomLengthFt;
-    const h = this.ceilingHeightFt;
+    const h = this.viewMode === 'ORBIT' && this.dollhouseCutaway ? Math.min(this.ceilingHeightFt, 5.4) : this.ceilingHeightFt;
 
+    // Exterior lawn/plinth base
+    const plinth = new THREE.Mesh(
+      new THREE.BoxGeometry(w + 4, 0.4, l + 4),
+      new THREE.MeshStandardMaterial({ color: 0x4ade80, roughness: 0.95 })
+    );
+    plinth.position.y = -0.22;
+    plinth.receiveShadow = true;
+    this.roomGroup.add(plinth);
+
+    // Main floor slab
     const floor = new THREE.Mesh(
       new THREE.PlaneGeometry(w, l),
-      new THREE.MeshStandardMaterial({ color: 0xc29b61, roughness: 0.7 })
+      new THREE.MeshStandardMaterial({ color: theme.floor, roughness: 0.65 })
     );
     floor.rotation.x = -Math.PI / 2;
     floor.receiveShadow = true;
     this.roomGroup.add(floor);
 
-    const grid = new THREE.GridHelper(Math.max(w, l), Math.round(Math.max(w, l)), 0x475569, 0x334155);
-    grid.position.y = 0.005;
-    this.roomGroup.add(grid);
+    // Colorful room zones + auto-furniture
+    for (const room of this.rooms) {
+      const palette = theme.rooms[room.kind];
+      const zoneMesh = new THREE.Mesh(
+        new THREE.PlaneGeometry(room.width * w * 0.96, room.depth * l * 0.96),
+        new THREE.MeshStandardMaterial({ color: palette.floor, roughness: 0.75 })
+      );
+      zoneMesh.rotation.x = -Math.PI / 2;
+      zoneMesh.position.set((room.x + room.width / 2 - 0.5) * w, 0.01, (room.z + room.depth / 2 - 0.5) * l);
+      zoneMesh.receiveShadow = true;
+      this.roomGroup.add(zoneMesh);
 
-    if (this.floorPlanImage) {
+      if (this.autoFurnish) this.addRoomFurniture(room, w, l, palette);
+    }
+
+    // Blueprint underlay
+    if (this.floorPlanImage && this.floorPlanOpacity > 0.02) {
       const tex = new THREE.TextureLoader().load(this.floorPlanImage);
       tex.colorSpace = THREE.SRGBColorSpace;
       const underlay = new THREE.Mesh(
@@ -398,8 +661,9 @@ export class Floorplan3dComponent implements AfterViewInit, OnDestroy {
       this.roomGroup.add(underlay);
     }
 
-    const wallMat = new THREE.MeshStandardMaterial({ color: parseInt(this.wallColor.replace('#', '0x'), 16), roughness: 0.78 });
-    const capMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.5 });
+    // Extruded colorful walls + trim
+    const wallMat = new THREE.MeshStandardMaterial({ color: parseInt(this.wallColor.replace('#', '0x'), 16), roughness: 0.72 });
+    const capMat = new THREE.MeshStandardMaterial({ color: theme.trim, roughness: 0.45 });
     const minDim = Math.min(w, l);
 
     for (const wall of this.walls) {
@@ -409,7 +673,7 @@ export class Floorplan3dComponent implements AfterViewInit, OnDestroy {
       const wz2 = (wall.z2 - 0.5) * l;
       const len = Math.hypot(wx2 - wx1, wz2 - wz1);
       if (len < 0.2) continue;
-      const thick = Math.max(0.28, wall.thickness * minDim);
+      const thick = Math.max(0.32, wall.thickness * minDim);
       const angle = -Math.atan2(wz2 - wz1, wx2 - wx1);
       const cx = (wx1 + wx2) / 2;
       const cz = (wz1 + wz2) / 2;
@@ -421,12 +685,54 @@ export class Floorplan3dComponent implements AfterViewInit, OnDestroy {
       box.receiveShadow = true;
       this.roomGroup.add(box);
 
-      const cap = new THREE.Mesh(new THREE.BoxGeometry(len, 0.08, thick + 0.04), capMat);
-      cap.position.set(cx, h + 0.04, cz);
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(len, 0.14, thick + 0.08), capMat);
+      cap.position.set(cx, h + 0.07, cz);
       cap.rotation.y = angle;
       this.roomGroup.add(cap);
     }
 
     this.scene.add(this.roomGroup);
+  }
+
+  private drawMinimap() {
+    const canvas = this.minimapRef?.nativeElement;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const mw = canvas.width;
+    const mh = canvas.height;
+    const theme = HOUSE_THEMES[this.themeKey];
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(0, 0, mw, mh);
+
+    for (const room of this.rooms) {
+      ctx.fillStyle = theme.rooms[room.kind].hex + '55';
+      ctx.fillRect(room.x * mw, room.z * mh, room.width * mw, room.depth * mh);
+    }
+
+    ctx.strokeStyle = '#f8fafc';
+    ctx.lineWidth = 3;
+    for (const w of this.walls) {
+      ctx.beginPath();
+      ctx.moveTo(w.x1 * mw, w.z1 * mh);
+      ctx.lineTo(w.x2 * mw, w.z2 * mh);
+      ctx.stroke();
+    }
+
+    if (this.viewMode === 'WALKTHROUGH' && this.camera) {
+      const px = (this.camera.position.x / this.roomWidthFt + 0.5) * mw;
+      const py = (this.camera.position.z / this.roomLengthFt + 0.5) * mh;
+      ctx.fillStyle = '#f97316';
+      ctx.beginPath();
+      ctx.arc(px, py, 5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#fbbf24';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(px, py);
+      ctx.lineTo(px - Math.sin(this.yaw) * 16, py - Math.cos(this.yaw) * 16);
+      ctx.stroke();
+    }
   }
 }

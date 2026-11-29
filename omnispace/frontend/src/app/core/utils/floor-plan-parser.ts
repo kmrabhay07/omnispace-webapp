@@ -1,7 +1,19 @@
 import { FloorPlanWall } from '../models/design-project.model';
 
+export interface RoomZone {
+  id: number;
+  label: string;
+  x: number;
+  z: number;
+  width: number;
+  depth: number;
+  areaRatio: number;
+  kind: 'living' | 'bedroom' | 'kitchen' | 'bath' | 'study';
+}
+
 export interface ParsedFloorPlan {
   walls: FloorPlanWall[];
+  rooms: RoomZone[];
   suggestedWidthFt: number;
   suggestedLengthFt: number;
 }
@@ -174,6 +186,78 @@ export function extractWallsFromGrid(
     .slice(0, maxWalls);
 }
 
+export function detectRoomZones(
+  dark: Uint8Array,
+  cols: number,
+  rows: number
+): RoomZone[] {
+  const visited = new Uint8Array(cols * rows);
+  const queue = new Int32Array(cols * rows);
+  const totalCells = cols * rows;
+  const rawBoxes: { minC: number; maxC: number; minR: number; maxR: number; count: number }[] = [];
+
+  for (let r = 1; r < rows - 1; r++) {
+    for (let c = 1; c < cols - 1; c++) {
+      const startIdx = r * cols + c;
+      if (dark[startIdx] || visited[startIdx]) continue;
+
+      let head = 0;
+      let tail = 0;
+      queue[tail++] = startIdx;
+      visited[startIdx] = 1;
+
+      let minC = c, maxC = c, minR = r, maxR = r, touchesBorder = false;
+      while (head < tail) {
+        const idx = queue[head++];
+        const cr = Math.floor(idx / cols);
+        const cc = idx % cols;
+        if (cr === 0 || cr === rows - 1 || cc === 0 || cc === cols - 1) touchesBorder = true;
+        if (cc < minC) minC = cc;
+        if (cc > maxC) maxC = cc;
+        if (cr < minR) minR = cr;
+        if (cr > maxR) maxR = cr;
+
+        const neighbors = [idx - 1, idx + 1, idx - cols, idx + cols];
+        for (const n of neighbors) {
+          if (n >= 0 && n < totalCells && !dark[n] && !visited[n]) {
+            visited[n] = 1;
+            queue[tail++] = n;
+          }
+        }
+      }
+
+      const areaRatio = tail / totalCells;
+      if (!touchesBorder && areaRatio >= 0.018 && areaRatio <= 0.65) {
+        rawBoxes.push({ minC, maxC, minR, maxR, count: tail });
+      }
+    }
+  }
+
+  rawBoxes.sort((a, b) => b.count - a.count);
+  const kinds: RoomZone['kind'][] = ['living', 'bedroom', 'kitchen', 'study', 'bath', 'bedroom'];
+  const labels: Record<RoomZone['kind'], string> = {
+    living: 'Living Room',
+    bedroom: 'Bedroom',
+    kitchen: 'Kitchen & Dining',
+    study: 'Study / Lounge',
+    bath: 'Bath'
+  };
+
+  return rawBoxes.slice(0, 10).map((b, i) => {
+    const kind = i === 0 ? 'living' : b.count / totalCells < 0.045 ? 'bath' : kinds[i % kinds.length];
+    return {
+      id: i + 1,
+      label: labels[kind],
+      x: b.minC / cols,
+      z: b.minR / rows,
+      width: (b.maxC - b.minC + 1) / cols,
+      depth: (b.maxR - b.minR + 1) / rows,
+      areaRatio: b.count / totalCells,
+      kind
+    };
+  });
+}
+
 export async function parseFloorPlanDataUrl(
   dataUrl: string,
   threshold = 140
@@ -226,6 +310,7 @@ export async function parseFloorPlanDataUrl(
   }
 
   const walls = extractWallsFromGrid(cleanDark, cols, rows);
+  const rooms = detectRoomZones(cleanDark, cols, rows);
   const baseScale = 36;
   const ratio = img.width / Math.max(1, img.height);
   const suggestedWidthFt = clamp(
@@ -239,5 +324,60 @@ export async function parseFloorPlanDataUrl(
     60
   );
 
-  return { walls, suggestedWidthFt, suggestedLengthFt };
+  return { walls, rooms, suggestedWidthFt, suggestedLengthFt };
+}
+
+export function generateSampleFloorPlanDataUrl(preset: 'APARTMENT' | 'VILLA' | 'STUDIO'): string {
+  const c = document.createElement('canvas');
+  c.width = 640;
+  c.height = 480;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, c.width, c.height);
+
+  ctx.strokeStyle = '#111827';
+  ctx.lineWidth = 14;
+  ctx.lineCap = 'square';
+
+  const wall = (x1: number, y1: number, x2: number, y2: number) => {
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.stroke();
+  };
+
+  // Outer perimeter with front entrance gap
+  wall(36, 36, 604, 36);
+  wall(604, 36, 604, 444);
+  wall(36, 444, 260, 444);
+  wall(340, 444, 604, 444);
+  wall(36, 36, 36, 444);
+
+  if (preset === 'APARTMENT') {
+    // Living / Kitchen / 2 Bedrooms / Bath with doorways
+    wall(340, 36, 340, 175);
+    wall(340, 235, 340, 444);
+    wall(36, 220, 160, 220);
+    wall(230, 220, 340, 220);
+    wall(340, 250, 460, 250);
+    wall(530, 250, 604, 250);
+  } else if (preset === 'VILLA') {
+    // Grand Living + Master Suite + Study + Kitchen + Bath
+    wall(240, 36, 240, 150);
+    wall(240, 215, 240, 444);
+    wall(430, 36, 430, 200);
+    wall(430, 265, 430, 444);
+    wall(36, 260, 130, 260);
+    wall(190, 260, 240, 260);
+    wall(430, 230, 510, 230);
+    wall(570, 230, 604, 230);
+  } else {
+    // Open Studio Loft with Bath & Kitchenette partition
+    wall(420, 36, 420, 180);
+    wall(420, 240, 420, 280);
+    wall(420, 280, 500, 280);
+    wall(565, 280, 604, 280);
+  }
+
+  return c.toDataURL('image/png');
 }

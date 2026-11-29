@@ -1,26 +1,26 @@
 <div class="fp3d-page">
   <header class="fp3d-topbar">
     <div class="fp3d-brand">
-      <span class="fp3d-badge">2D → 3D</span>
+      <span class="fp3d-badge">2D → 3D STUDIO</span>
       <input class="fp3d-title" aria-label="Walkthrough title" [(ngModel)]="projectName" maxlength="160">
     </div>
 
     <div class="fp3d-views">
+      <button type="button" [class.active]="viewMode === 'ORBIT'" (click)="setViewMode('ORBIT')">
+        <i class="fa-solid fa-cube"></i> 3D Dollhouse
+      </button>
       <button type="button" [class.active]="viewMode === 'WALKTHROUGH'" (click)="setViewMode('WALKTHROUGH')">
         <i class="fa-solid fa-person-walking"></i> Walkthrough
       </button>
-      <button type="button" [class.active]="viewMode === 'ORBIT'" (click)="setViewMode('ORBIT')">
-        <i class="fa-solid fa-cube"></i> 3D Orbit
-      </button>
       <button type="button" [class.active]="viewMode === 'TOP'" (click)="setViewMode('TOP')">
-        <i class="fa-solid fa-layer-group"></i> Top View
+        <i class="fa-solid fa-layer-group"></i> Top Plan
       </button>
     </div>
 
     <div class="fp3d-actions">
       <a routerLink="/designer" class="fp3d-btn">Open 3D Studio</a>
       <button type="button" class="fp3d-btn primary" [disabled]="!floorPlanImage || saving" (click)="saveAndOpenInStudio()">
-        <i class="fa-solid fa-floppy-disk"></i> {{ saving ? 'Saving…' : 'Save & Furnish in Studio' }}
+        <i class="fa-solid fa-wand-magic-sparkles"></i> {{ saving ? 'Saving…' : 'Save & Furnish in Studio' }}
       </button>
     </div>
   </header>
@@ -28,9 +28,18 @@
   <div class="fp3d-body">
     <aside class="fp3d-sidebar">
       <div class="fp3d-intro">
-        <span>FLOOR PLAN CONVERTER</span>
-        <h2>2D Plan to 3D Walkthrough</h2>
-        <p>Upload, drop, or press <strong>Ctrl+V</strong> to paste any 2D floor plan and walk through it in 3D.</p>
+        <span>2D FLOOR PLAN TO 3D HOUSE</span>
+        <h2>Colorful 3D Walkthrough</h2>
+        <p>Upload, drop, press <strong>Ctrl+V</strong> to paste a 2D plan, or pick a sample below.</p>
+      </div>
+
+      <div class="fp3d-samples">
+        <span>Try sample plans:</span>
+        <div>
+          <button type="button" (click)="loadSample('APARTMENT')">2BHK Home</button>
+          <button type="button" (click)="loadSample('VILLA')">Villa</button>
+          <button type="button" (click)="loadSample('STUDIO')">Studio Loft</button>
+        </div>
       </div>
 
       <label
@@ -44,7 +53,7 @@
         <img *ngIf="floorPlanImage" [src]="floorPlanImage" alt="Uploaded 2D floor plan">
         <i *ngIf="!floorPlanImage" class="fa-solid fa-compass-drafting"></i>
         <strong>{{ floorPlanImage ? 'Replace 2D floor plan' : 'Drop or choose 2D floor plan' }}</strong>
-        <small>JPG, PNG or WebP · or press Ctrl+V</small>
+        <small>JPG, PNG or WebP · Ctrl+V supported</small>
       </label>
       <input id="fp3d-file" type="file" hidden accept="image/jpeg,image/png,image/webp" (change)="onFileSelected($event)">
 
@@ -55,10 +64,31 @@
       <p class="fp3d-error" *ngIf="error" role="alert">{{ error }}</p>
       <p class="fp3d-status" *ngIf="status && !error">{{ status }}</p>
 
+      <div class="fp3d-themes">
+        <span>Color palette</span>
+        <div class="fp3d-theme-grid">
+          <button
+            type="button"
+            *ngFor="let t of themeList"
+            [class.active]="themeKey === t.key"
+            (click)="setTheme(t.key)"
+          >
+            <i class="swatch-dot" [style.background]="t.swatch"></i>
+            {{ t.name }}
+          </button>
+        </div>
+      </div>
+
       <div class="fp3d-controls" *ngIf="floorPlanImage">
-        <div class="fp3d-stat">
-          <span>Detected 3D walls</span>
-          <strong>{{ walls.length }}</strong>
+        <div class="fp3d-toggles">
+          <label class="fp3d-check"><input type="checkbox" [(ngModel)]="autoFurnish" (ngModelChange)="buildRoom()"> Auto-furnish rooms</label>
+          <label class="fp3d-check"><input type="checkbox" [(ngModel)]="dollhouseCutaway" (ngModelChange)="buildRoom()"> Dollhouse cutaway</label>
+        </div>
+
+        <div class="fp3d-room-chips" *ngIf="rooms.length">
+          <span *ngFor="let r of rooms" class="room-chip">
+            <i [style.background]="roomBadgeColor(r.kind)"></i> {{ r.label }}
+          </span>
         </div>
 
         <label>
@@ -67,18 +97,13 @@
         </label>
 
         <label>
-          Floor plan underlay opacity ({{ (floorPlanOpacity * 100) | number:'1.0-0' }}%)
+          Blueprint underlay ({{ (floorPlanOpacity * 100) | number:'1.0-0' }}%)
           <input type="range" min="0" max="1" step="0.05" [(ngModel)]="floorPlanOpacity" (ngModelChange)="buildRoom()">
         </label>
 
         <label>
-          Wall height ({{ ceilingHeightFt }} ft)
+          Ceiling height ({{ ceilingHeightFt }} ft)
           <input type="range" min="7" max="18" step="0.5" [(ngModel)]="ceilingHeightFt" (ngModelChange)="buildRoom()">
-        </label>
-
-        <label class="fp3d-color">
-          Wall color
-          <input type="color" [(ngModel)]="wallColor" (ngModelChange)="buildRoom()">
         </label>
 
         <button type="button" class="fp3d-clear" (click)="clearPlan()">
@@ -90,10 +115,9 @@
     <main class="fp3d-viewport-wrap">
       <div class="fp3d-canvas" #viewportRef></div>
 
-      <div class="fp3d-empty-hint" *ngIf="!floorPlanImage">
-        <i class="fa-solid fa-paste"></i>
-        <strong>Paste (Ctrl+V) or upload a 2D floor plan on the left</strong>
-        <span>Dark architectural wall lines will automatically extrude into a 3D walkthrough.</span>
+      <div class="fp3d-minimap" *ngIf="floorPlanImage">
+        <span>LIVE 2D PLAN</span>
+        <canvas #minimapCanvas width="180" height="135"></canvas>
       </div>
 
       <div class="fp3d-hud" *ngIf="viewMode === 'WALKTHROUGH'">
@@ -106,7 +130,7 @@
           </div>
         </div>
         <div class="fp3d-hud-info">
-          <span><strong>Controls:</strong> WASD / Arrows to walk · Drag to look 360°</span>
+          <span><strong>Walkthrough:</strong> WASD / Arrows · Drag to look 360°</span>
           <button type="button" [class.active]="autoTour" (click)="toggleAutoTour()">
             {{ autoTour ? 'Pause Auto-Tour' : 'Start Auto-Tour' }}
           </button>
