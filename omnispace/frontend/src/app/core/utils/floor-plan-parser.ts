@@ -6,6 +6,58 @@ export interface ParsedFloorPlan {
   suggestedLengthFt: number;
 }
 
+export async function compressImageBlob(
+  file: Blob,
+  maxDim = 1000
+): Promise<{ data: string; width: number; height: number }> {
+  if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || file.size > 10 * 1024 * 1024) {
+    throw new Error('Choose a JPG, PNG or WebP image smaller than 10 MB.');
+  }
+  const url = URL.createObjectURL(file);
+  const img = new Image();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      img.onload = () => resolve();
+      img.onerror = () => reject(new Error('Could not load image.'));
+      img.src = url;
+    });
+    const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(img.width * scale));
+    canvas.height = Math.max(1, Math.round(img.height * scale));
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Canvas unavailable');
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    const data = canvas.toDataURL('image/webp', 0.8);
+    if (data.length > 700000) throw new Error('Image too large');
+    return { data, width: img.width, height: img.height };
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+export async function readClipboardImage(): Promise<Blob | null> {
+  if (!navigator.clipboard?.read) return null;
+  const items = await navigator.clipboard.read();
+  for (const item of items) {
+    const imgType = item.types.find(t => ['image/png', 'image/jpeg', 'image/webp'].includes(t));
+    if (imgType) return await item.getType(imgType);
+  }
+  return null;
+}
+
+export function extractClipboardImageFromEvent(event: ClipboardEvent): File | null {
+  const items = event.clipboardData?.items;
+  if (!items) return null;
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i];
+    if (item.kind === 'file' && ['image/png', 'image/jpeg', 'image/webp'].includes(item.type)) {
+      return item.getAsFile();
+    }
+  }
+  return null;
+}
+
 interface GridRun {
   start: number;
   end: number;

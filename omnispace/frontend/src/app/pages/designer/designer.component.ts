@@ -13,7 +13,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { EditorHistory } from '../../core/utils/history';
 import { clampPlacement, containsPoint, fitsRoom, footprint, placeItem, SnapMode, toDisplayLength, toFeet, wallDistances } from '../../core/utils/editor-geometry';
-import { parseFloorPlanDataUrl } from '../../core/utils/floor-plan-parser';
+import { parseFloorPlanDataUrl, compressImageBlob, readClipboardImage, extractClipboardImageFromEvent } from '../../core/utils/floor-plan-parser';
 import { disposeObject } from '../../core/utils/three-resources';
 
 @Component({
@@ -350,11 +350,38 @@ export class DesignerComponent implements OnInit, AfterViewInit, OnDestroy {
   removeRoomPhoto() { this.roomPhoto = ''; if (this.scene) this.build3DRoom(); this.saveHistoryState(); }
   async uploadFloorPlan(event: Event) {
     const photo = await this.readPhoto(event); if (!photo) return;
-    this.floorPlanImage = photo.data;
+    await this.applyFloorPlanDataUrl(photo.data);
+  }
+  async pasteFloorPlanFromClipboard() {
+    try {
+      const blob = await readClipboardImage();
+      if (!blob) { this.photoError = 'No image found in clipboard. Copy a floor plan image first, or press Ctrl+V.'; return; }
+      const compressed = await compressImageBlob(blob);
+      await this.applyFloorPlanDataUrl(compressed.data);
+    } catch (err: any) {
+      this.photoError = err?.message || 'Clipboard access denied. Press Ctrl+V to paste directly.';
+    } finally { this.cdr.markForCheck(); }
+  }
+  private async applyFloorPlanDataUrl(dataUrl: string) {
+    this.floorPlanImage = dataUrl;
     await this.rebuildFloorPlanWalls(true);
     this.setViewMode('WALKTHROUGH');
     this.saveHistoryState();
     this.cdr.markForCheck();
+  }
+  @HostListener('window:paste', ['$event'])
+  async onPaste(event: ClipboardEvent) {
+    if ((event.target as HTMLElement)?.closest('input,textarea,select,[contenteditable=true]')) return;
+    const file = extractClipboardImageFromEvent(event);
+    if (!file) return;
+    event.preventDefault();
+    try {
+      const compressed = await compressImageBlob(file);
+      await this.applyFloorPlanDataUrl(compressed.data);
+    } catch (err: any) {
+      this.photoError = err?.message || 'Could not paste this image.';
+      this.cdr.markForCheck();
+    }
   }
   async rebuildFloorPlanWalls(adjustRoomSize = false) {
     if (!this.floorPlanImage) return;
