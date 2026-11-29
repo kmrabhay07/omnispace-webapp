@@ -82,6 +82,7 @@
       <div class="fp3d-controls" *ngIf="floorPlanImage">
         <div class="fp3d-toggles">
           <label class="fp3d-check"><input type="checkbox" [(ngModel)]="autoFurnish" (ngModelChange)="buildRoom()"> Auto-furnish rooms</label>
+          <label class="fp3d-check"><input type="checkbox" [(ngModel)]="showOpenings" (ngModelChange)="buildRoom()"> Doors &amp; windows ({{ openings.length }})</label>
           <label class="fp3d-check"><input type="checkbox" [(ngModel)]="dollhouseCutaway" (ngModelChange)="buildRoom()"> Dollhouse cutaway</label>
         </div>
 

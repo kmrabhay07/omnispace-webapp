@@ -11,9 +11,19 @@ export interface RoomZone {
   kind: 'living' | 'bedroom' | 'kitchen' | 'bath' | 'study';
 }
 
+export interface FloorPlanOpening {
+  x1: number;
+  z1: number;
+  x2: number;
+  z2: number;
+  kind: 'door' | 'window';
+  thickness: number;
+}
+
 export interface ParsedFloorPlan {
   walls: FloorPlanWall[];
   rooms: RoomZone[];
+  openings: FloorPlanOpening[];
   suggestedWidthFt: number;
   suggestedLengthFt: number;
 }
@@ -311,6 +321,7 @@ export async function parseFloorPlanDataUrl(
 
   const walls = extractWallsFromGrid(cleanDark, cols, rows);
   const rooms = detectRoomZones(cleanDark, cols, rows);
+  const openings = detectOpenings(walls);
   const baseScale = 36;
   const ratio = img.width / Math.max(1, img.height);
   const suggestedWidthFt = clamp(
@@ -324,7 +335,67 @@ export async function parseFloorPlanDataUrl(
     60
   );
 
-  return { walls, rooms, suggestedWidthFt, suggestedLengthFt };
+  return { walls, rooms, openings, suggestedWidthFt, suggestedLengthFt };
+}
+
+export function detectOpenings(walls: FloorPlanWall[]): FloorPlanOpening[] {
+  const openings: FloorPlanOpening[] = [];
+  const horiz = walls
+    .filter(w => Math.abs(w.z1 - w.z2) < 0.02)
+    .map(w => ({ ...w, minX: Math.min(w.x1, w.x2), maxX: Math.max(w.x1, w.x2), z: (w.z1 + w.z2) / 2 }));
+  const vert = walls
+    .filter(w => Math.abs(w.x1 - w.x2) < 0.02)
+    .map(w => ({ ...w, minZ: Math.min(w.z1, w.z2), maxZ: Math.max(w.z1, w.z2), x: (w.x1 + w.x2) / 2 }));
+
+  // Detect horizontal doorway gaps between collinear wall segments
+  for (let i = 0; i < horiz.length; i++) {
+    for (let j = i + 1; j < horiz.length; j++) {
+      const a = horiz[i], b = horiz[j];
+      if (Math.abs(a.z - b.z) > 0.03) continue;
+      const left = a.minX < b.minX ? a : b;
+      const right = a.minX < b.minX ? b : a;
+      const gap = right.minX - left.maxX;
+      if (gap >= 0.045 && gap <= 0.18) {
+        const z = (left.z + right.z) / 2;
+        openings.push({ x1: left.maxX, z1: z, x2: right.minX, z2: z, kind: 'door', thickness: Math.max(left.thickness, right.thickness) });
+      }
+    }
+  }
+
+  // Detect vertical doorway gaps between collinear wall segments
+  for (let i = 0; i < vert.length; i++) {
+    for (let j = i + 1; j < vert.length; j++) {
+      const a = vert[i], b = vert[j];
+      if (Math.abs(a.x - b.x) > 0.03) continue;
+      const top = a.minZ < b.minZ ? a : b;
+      const bot = a.minZ < b.minZ ? b : a;
+      const gap = bot.minZ - top.maxZ;
+      if (gap >= 0.045 && gap <= 0.18) {
+        const x = (top.x + bot.x) / 2;
+        openings.push({ x1: x, z1: top.maxZ, x2: x, z2: bot.minZ, kind: 'door', thickness: Math.max(top.thickness, bot.thickness) });
+      }
+    }
+  }
+
+  // Place panoramic windows on long perimeter walls
+  for (const w of horiz) {
+    const len = w.maxX - w.minX;
+    if ((w.z < 0.12 || w.z > 0.88) && len > 0.26) {
+      const mid = (w.minX + w.maxX) / 2;
+      const halfWin = Math.min(0.11, len * 0.22);
+      openings.push({ x1: mid - halfWin, z1: w.z, x2: mid + halfWin, z2: w.z, kind: 'window', thickness: w.thickness });
+    }
+  }
+  for (const w of vert) {
+    const len = w.maxZ - w.minZ;
+    if ((w.x < 0.12 || w.x > 0.88) && len > 0.26) {
+      const mid = (w.minZ + w.maxZ) / 2;
+      const halfWin = Math.min(0.11, len * 0.22);
+      openings.push({ x1: w.x, z1: mid - halfWin, x2: w.x, z2: mid + halfWin, kind: 'window', thickness: w.thickness });
+    }
+  }
+
+  return openings;
 }
 
 export function generateSampleFloorPlanDataUrl(preset: 'APARTMENT' | 'VILLA' | 'STUDIO'): string {
