@@ -11,6 +11,7 @@ import { DesignService } from '../../core/services/design.service';
 import {
   compressImageBlob,
   extractClipboardImageFromEvent,
+  FloorPlanOpening,
   generateSampleFloorPlanDataUrl,
   parseFloorPlanDataUrl,
   readClipboardImage,
@@ -113,6 +114,7 @@ export class Floorplan3dComponent implements AfterViewInit, OnDestroy {
   floorPlanImage = '';
   walls: FloorPlanWall[] = [];
   rooms: RoomZone[] = [];
+  openings: FloorPlanOpening[] = [];
   roomWidthFt = 36;
   roomLengthFt = 27;
   ceilingHeightFt = 10;
@@ -128,6 +130,7 @@ export class Floorplan3dComponent implements AfterViewInit, OnDestroy {
   }));
 
   autoFurnish = true;
+  showOpenings = true;
   dollhouseCutaway = true;
   viewMode: 'WALKTHROUGH' | 'ORBIT' | 'TOP' = 'ORBIT';
   autoTour = false;
@@ -305,6 +308,7 @@ export class Floorplan3dComponent implements AfterViewInit, OnDestroy {
     const parsed = await parseFloorPlanDataUrl(this.floorPlanImage, this.threshold);
     this.walls = parsed.walls;
     this.rooms = parsed.rooms;
+    this.openings = parsed.openings;
     if (updateDimensions) {
       this.roomWidthFt = parsed.suggestedWidthFt;
       this.roomLengthFt = parsed.suggestedLengthFt;
@@ -318,6 +322,7 @@ export class Floorplan3dComponent implements AfterViewInit, OnDestroy {
     this.floorPlanImage = '';
     this.walls = [];
     this.rooms = [];
+    this.openings = [];
     this.error = '';
     this.status = '';
     this.autoTour = false;
@@ -552,10 +557,27 @@ export class Floorplan3dComponent implements AfterViewInit, OnDestroy {
       sofa.position.set(0, 0.8, -rd * 0.16);
       sofa.castShadow = true;
       group.add(sofa);
+      const cushionMat = new THREE.MeshStandardMaterial({ color: 0xfef3c7, roughness: 0.7 });
+      const cushionL = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.7, 0.6), cushionMat);
+      cushionL.position.set(-1.3, 1.75, -rd * 0.16);
+      group.add(cushionL);
+      const cushionR = cushionL.clone();
+      cushionR.position.x = 1.3;
+      group.add(cushionR);
       const table = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.9, 1.5), woodMat);
       table.position.set(0, 0.45, rd * 0.12);
       table.castShadow = true;
       group.add(table);
+      // Warm floor lamp
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 4.2, 8), woodMat);
+      pole.position.set(-rw * 0.3, 2.1, -rd * 0.25);
+      group.add(pole);
+      const shade = new THREE.Mesh(
+        new THREE.ConeGeometry(0.65, 0.9, 12),
+        new THREE.MeshStandardMaterial({ color: 0xfde68a, emissive: 0xf59e0b, emissiveIntensity: 0.35 })
+      );
+      shade.position.set(-rw * 0.3, 4.3, -rd * 0.25);
+      group.add(shade);
     } else if (room.kind === 'bedroom') {
       const frame = new THREE.Mesh(new THREE.BoxGeometry(Math.min(4.8, rw * 0.55), 0.7, Math.min(5.8, rd * 0.55)), woodMat);
       frame.position.set(0, 0.35, 0);
@@ -568,6 +590,11 @@ export class Floorplan3dComponent implements AfterViewInit, OnDestroy {
       const pillow = new THREE.Mesh(new THREE.BoxGeometry(Math.min(3.6, rw * 0.4), 0.35, 1.0), whiteMat);
       pillow.position.set(0, 0.95, -Math.min(2.0, rd * 0.2));
       group.add(pillow);
+      if (rw > 6) {
+        const nightstand = new THREE.Mesh(new THREE.BoxGeometry(1.2, 1.4, 1.2), woodMat);
+        nightstand.position.set(-Math.min(3.2, rw * 0.34), 0.7, -Math.min(1.8, rd * 0.2));
+        group.add(nightstand);
+      }
     } else if (room.kind === 'kitchen') {
       const counter = new THREE.Mesh(new THREE.BoxGeometry(Math.min(5.2, rw * 0.6), 2.6, 1.8), whiteMat);
       counter.position.set(0, 1.3, -rd * 0.22);
@@ -576,16 +603,26 @@ export class Floorplan3dComponent implements AfterViewInit, OnDestroy {
       const top = new THREE.Mesh(new THREE.BoxGeometry(Math.min(5.3, rw * 0.62), 0.15, 1.9), accentMat);
       top.position.set(0, 2.65, -rd * 0.22);
       group.add(top);
+      const dining = new THREE.Mesh(new THREE.BoxGeometry(Math.min(3.6, rw * 0.45), 2.2, 2.2), woodMat);
+      dining.position.set(0, 1.1, rd * 0.16);
+      dining.castShadow = true;
+      group.add(dining);
     } else if (room.kind === 'study') {
       const desk = new THREE.Mesh(new THREE.BoxGeometry(Math.min(4.2, rw * 0.55), 2.2, 2.0), woodMat);
       desk.position.set(0, 1.1, 0);
       desk.castShadow = true;
       group.add(desk);
+      const monitor = new THREE.Mesh(new THREE.BoxGeometry(1.8, 1.1, 0.12), new THREE.MeshStandardMaterial({ color: 0x0f172a, emissive: 0x38bdf8, emissiveIntensity: 0.25 }));
+      monitor.position.set(0, 2.8, -0.35);
+      group.add(monitor);
     } else {
       const vanity = new THREE.Mesh(new THREE.BoxGeometry(Math.min(3.4, rw * 0.5), 2.1, 1.6), whiteMat);
       vanity.position.set(0, 1.05, -rd * 0.2);
       vanity.castShadow = true;
       group.add(vanity);
+      const mirror = new THREE.Mesh(new THREE.BoxGeometry(Math.min(2.6, rw * 0.4), 1.8, 0.1), new THREE.MeshStandardMaterial({ color: 0xbae6fd, metalness: 0.7, roughness: 0.1 }));
+      mirror.position.set(0, 3.3, -rd * 0.25);
+      group.add(mirror);
     }
 
     // Corner indoor plant in larger rooms
@@ -691,7 +728,94 @@ export class Floorplan3dComponent implements AfterViewInit, OnDestroy {
       this.roomGroup.add(cap);
     }
 
+    // 3D Doors & Windows
+    if (this.showOpenings) {
+      for (const op of this.openings) this.addOpening3D(op, w, l, h, wallMat);
+    }
+
     this.scene.add(this.roomGroup);
+  }
+
+  private addOpening3D(op: FloorPlanOpening, w: number, l: number, h: number, wallMat: any) {
+    const ox1 = (op.x1 - 0.5) * w;
+    const oz1 = (op.z1 - 0.5) * l;
+    const ox2 = (op.x2 - 0.5) * w;
+    const oz2 = (op.z2 - 0.5) * l;
+    const len = Math.hypot(ox2 - ox1, oz2 - oz1);
+    if (len < 0.8) return;
+
+    const minDim = Math.min(w, l);
+    const thick = Math.max(0.32, op.thickness * minDim);
+    const angle = -Math.atan2(oz2 - oz1, ox2 - ox1);
+    const group = new THREE.Group();
+    group.position.set((ox1 + ox2) / 2, 0, (oz1 + oz2) / 2);
+    group.rotation.y = angle;
+
+    const woodFrame = new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.5 });
+
+    if (op.kind === 'door') {
+      const doorH = Math.min(h * 0.82, 6.8);
+      // Side jambs
+      const jambGeo = new THREE.BoxGeometry(0.18, doorH, thick + 0.08);
+      const leftJamb = new THREE.Mesh(jambGeo, woodFrame);
+      leftJamb.position.set(-len / 2 + 0.09, doorH / 2, 0);
+      const rightJamb = leftJamb.clone();
+      rightJamb.position.x = len / 2 - 0.09;
+      group.add(leftJamb, rightJamb);
+
+      // Wall lintel above door
+      if (h > doorH + 0.2) {
+        const lintel = new THREE.Mesh(new THREE.BoxGeometry(len, h - doorH, thick), wallMat);
+        lintel.position.set(0, doorH + (h - doorH) / 2, 0);
+        group.add(lintel);
+      }
+
+      // Open door leaf angled at 35 deg with brass knob
+      const leafGroup = new THREE.Group();
+      leafGroup.position.set(-len / 2 + 0.14, 0, 0);
+      leafGroup.rotation.y = 0.62;
+      const leafW = Math.max(1.2, len - 0.28);
+      const leaf = new THREE.Mesh(
+        new THREE.BoxGeometry(leafW, doorH - 0.1, 0.14),
+        new THREE.MeshStandardMaterial({ color: 0xb45309, roughness: 0.45 })
+      );
+      leaf.position.set(leafW / 2, (doorH - 0.1) / 2, 0);
+      leaf.castShadow = true;
+      const knob = new THREE.Mesh(
+        new THREE.SphereGeometry(0.1, 8, 8),
+        new THREE.MeshStandardMaterial({ color: 0xfbbf24, metalness: 0.8, roughness: 0.2 })
+      );
+      knob.position.set(leafW - 0.25, doorH * 0.45, 0.12);
+      leafGroup.add(leaf, knob);
+      group.add(leafGroup);
+    } else {
+      const sillY = Math.min(2.4, h * 0.34);
+      const winH = Math.min(3.4, Math.max(1.4, h - sillY - 0.8));
+      const frameMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.35 });
+      const glassMat = new THREE.MeshStandardMaterial({
+        color: 0x38bdf8,
+        emissive: 0x0284c7,
+        emissiveIntensity: 0.25,
+        transparent: true,
+        opacity: 0.55,
+        roughness: 0.1,
+        metalness: 0.3
+      });
+
+      const glass = new THREE.Mesh(new THREE.BoxGeometry(len - 0.2, winH, thick + 0.14), glassMat);
+      glass.position.set(0, sillY + winH / 2, 0);
+      group.add(glass);
+
+      const sill = new THREE.Mesh(new THREE.BoxGeometry(len + 0.2, 0.16, thick + 0.32), woodFrame);
+      sill.position.set(0, sillY, 0);
+      const topBar = new THREE.Mesh(new THREE.BoxGeometry(len + 0.1, 0.16, thick + 0.22), frameMat);
+      topBar.position.set(0, sillY + winH, 0);
+      const mullion = new THREE.Mesh(new THREE.BoxGeometry(0.12, winH, thick + 0.2), frameMat);
+      mullion.position.set(0, sillY + winH / 2, 0);
+      group.add(sill, topBar, mullion);
+    }
+
+    this.roomGroup.add(group);
   }
 
   private drawMinimap() {
@@ -718,6 +842,17 @@ export class Floorplan3dComponent implements AfterViewInit, OnDestroy {
       ctx.moveTo(w.x1 * mw, w.z1 * mh);
       ctx.lineTo(w.x2 * mw, w.z2 * mh);
       ctx.stroke();
+    }
+
+    if (this.showOpenings) {
+      for (const op of this.openings) {
+        ctx.strokeStyle = op.kind === 'door' ? '#f59e0b' : '#38bdf8';
+        ctx.lineWidth = op.kind === 'door' ? 3 : 4;
+        ctx.beginPath();
+        ctx.moveTo(op.x1 * mw, op.z1 * mh);
+        ctx.lineTo(op.x2 * mw, op.z2 * mh);
+        ctx.stroke();
+      }
     }
 
     if (this.viewMode === 'WALKTHROUGH' && this.camera) {
