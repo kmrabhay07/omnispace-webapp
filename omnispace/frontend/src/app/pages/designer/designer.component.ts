@@ -6,13 +6,14 @@ import { FurnitureService } from '../../core/services/furniture.service';
 import { DesignService } from '../../core/services/design.service';
 import { PropertyService } from '../../core/services/property.service';
 import { FurnitureItem, PlacedFurniture } from '../../core/models/furniture-item.model';
-import { DesignProject } from '../../core/models/design-project.model';
+import { DesignProject, FloorPlanWall } from '../../core/models/design-project.model';
 
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { EditorHistory } from '../../core/utils/history';
 import { clampPlacement, containsPoint, fitsRoom, footprint, placeItem, SnapMode, toDisplayLength, toFeet, wallDistances } from '../../core/utils/editor-geometry';
+import { parseFloorPlanDataUrl, compressImageBlob, readClipboardImage, extractClipboardImageFromEvent } from '../../core/utils/floor-plan-parser';
 import { disposeObject } from '../../core/utils/three-resources';
 
 @Component({
@@ -57,9 +58,22 @@ export class DesignerComponent implements OnInit, AfterViewInit, OnDestroy {
   beforeUnload(event: BeforeUnloadEvent) { if (this.dirty || this.saving) { event.preventDefault(); event.returnValue = ''; } }
   canLeave() { return !(this.dirty || this.saving) || confirm('Your latest changes have not been saved. Leave this design?'); }
 
-  viewMode: '3D' | 'TOP_DOWN' | 'FRONT' = '3D';
+  viewMode: '3D' | 'TOP_DOWN' | 'FRONT' | 'WALKTHROUGH' = '3D';
   activeTab: 'PHOTOS' | 'FURNITURE' | 'PAINT' | 'ROOM' = 'PHOTOS';
   roomPhoto = '';
+  floorPlanImage = '';
+  floorPlanOpacity = 0.85;
+  floorPlanThreshold = 140;
+  floorPlanWalls: FloorPlanWall[] = [];
+  walkthroughAutoTour = false;
+  private floorPlan2DImage?: HTMLImageElement;
+  private floorPlan2DSrc = '';
+  private walkthroughTourTime = 0;
+  private walkKeys = new Set<string>();
+  private walkthroughYaw = 0;
+  private walkthroughPitch = -0.05;
+  private isLookingWalkthrough = false;
+  private lookPrev = { x: 0, y: 0 };
   photoError = '';
   saveMessage = '';
   private cdr = inject(ChangeDetectorRef);
@@ -251,6 +265,8 @@ export class DesignerComponent implements OnInit, AfterViewInit, OnDestroy {
   private finishLoading() { this.ready = true; this.history.reset(this.snapshot()); this.cdr.markForCheck(); }
   private snapshot(): DesignProject {
     return { ...this.currentProject, placedFurniture: structuredClone(this.placedItems), roomPhoto: this.roomPhoto,
+      floorPlanImage: this.floorPlanImage || undefined, floorPlanOpacity: this.floorPlanOpacity,
+      floorPlanWalls: structuredClone(this.floorPlanWalls),
       roomWidth: this.roomWidthFt, roomHeight: this.roomLengthFt, ceilingHeight: this.roomHeightFt,
       floorTexture: this.floorMaterialType, wallColor: this.wallColor };
   }
@@ -262,7 +278,11 @@ export class DesignerComponent implements OnInit, AfterViewInit, OnDestroy {
   private applySnapshot(project: DesignProject) {
     // Server identity/version never travels backwards with the editor history.
     this.currentProject = { ...project, id: this.currentProject.id, version: this.currentProject.version };
-    this.roomPhoto = project.roomPhoto || ''; this.roomWidthFt = project.roomWidth; this.roomLengthFt = project.roomHeight;
+    this.roomPhoto = project.roomPhoto || '';
+    this.floorPlanImage = project.floorPlanImage || '';
+    this.floorPlanOpacity = project.floorPlanOpacity ?? 0.85;
+    this.floorPlanWalls = structuredClone(project.floorPlanWalls || []);
+    this.roomWidthFt = project.roomWidth; this.roomLengthFt = project.roomHeight;
     this.roomHeightFt = project.ceilingHeight || 10; this.wallColor = project.wallColor; this.floorMaterialType = project.floorTexture;
     this.placedItems = structuredClone(project.placedFurniture); this.selectedFurniture = null;
     if (this.scene) { this.build3DRoom(); this.rebuildAllMeshes(); }
@@ -328,6 +348,91 @@ export class DesignerComponent implements OnInit, AfterViewInit, OnDestroy {
     Object.assign(item, candidate); this.place(item); this.refreshItem(item); this.saveHistoryState();
   }
   removeRoomPhoto() { this.roomPhoto = ''; if (this.scene) this.build3DRoom(); this.saveHistoryState(); }
+  async uploadFloorPlan(event: Event) {
+    const photo = await this.readPhoto(event); if (!photo) return;
+    await this.applyFloorPlanDataUrl(photo.data);
+  }
+  async pasteFloorPlanFromClipboard() {
+    try {
+      const blob = await readClipboardImage();
+      if (!blob) { this.photoError = 'No image found in clipboard. Copy a floor plan image first, or press Ctrl+V.'; return; }
+      const compressed = await compressImageBlob(blob);
+      await this.applyFloorPlanDataUrl(compressed.data);
+    } catch (err: any) {
+      this.photoError = err?.message || 'Clipboard access denied. Press Ctrl+V to paste directly.';
+    } finally { this.cdr.markForCheck(); }
+  }
+  private async applyFloorPlanDataUrl(dataUrl: string) {
+    this.floorPlanImage = dataUrl;
+    await this.rebuildFloorPlanWalls(true);
+    this.setViewMode('WALKTHROUGH');
+    this.saveHistoryState();
+    this.cdr.markForCheck();
+  }
+  @HostListener('window:paste', ['$event'])
+  async onPaste(event: ClipboardEvent) {
+    if ((event.target as HTMLElement)?.closest('input,textarea,select,[contenteditable=true]')) return;
+    const file = extractClipboardImageFromEvent(event);
+    if (!file) return;
+    event.preventDefault();
+    try {
+      const compressed = await compressImageBlob(file);
+      await this.applyFloorPlanDataUrl(compressed.data);
+    } catch (err: any) {
+      this.photoError = err?.message || 'Could not paste this image.';
+      this.cdr.markForCheck();
+    }
+  }
+  async rebuildFloorPlanWalls(adjustRoomSize = false) {
+    if (!this.floorPlanImage) return;
+    try {
+      const parsed = await parseFloorPlanDataUrl(this.floorPlanImage, this.floorPlanThreshold);
+      this.floorPlanWalls = parsed.walls;
+      if (adjustRoomSize) {
+        const minW = Math.max(4, ...this.placedItems.filter(p => !p.hidden).map(p => footprint(p).width));
+        const minL = Math.max(4, ...this.placedItems.filter(p => !p.hidden).map(p => footprint(p).depth));
+        this.roomWidthFt = Math.max(minW, parsed.suggestedWidthFt);
+        this.roomLengthFt = Math.max(minL, parsed.suggestedLengthFt);
+      }
+      if (this.scene) { this.build3DRoom(); this.rebuildAllMeshes(); }
+      this.draw2DCanvas();
+      this.photoError = parsed.walls.length ? '' : 'No dark wall lines detected. Try raising the wall sensitivity slider.';
+    } catch {
+      this.photoError = 'Could not analyze this floor plan image.';
+    } finally { this.cdr.markForCheck(); }
+  }
+  updateFloorPlanOpacity(opacity: number) {
+    this.floorPlanOpacity = Math.max(0, Math.min(1, Number(opacity) || 0));
+    if (this.scene) this.build3DRoom();
+    this.draw2DCanvas();
+    this.saveHistoryState();
+  }
+  removeFloorPlan() {
+    this.floorPlanImage = '';
+    this.floorPlanWalls = [];
+    this.floorPlan2DImage = undefined;
+    this.floorPlan2DSrc = '';
+    if (this.scene) this.build3DRoom();
+    this.draw2DCanvas();
+    this.saveHistoryState();
+  }
+  toggleWalkthroughTour() {
+    if (this.viewMode !== 'WALKTHROUGH') this.setViewMode('WALKTHROUGH');
+    this.walkthroughAutoTour = !this.walkthroughAutoTour;
+    this.cdr.markForCheck();
+  }
+  walkStep(forward: number, strafe: number) {
+    if (!this.camera || this.viewMode !== 'WALKTHROUGH') return;
+    this.walkthroughAutoTour = false;
+    const sin = Math.sin(this.walkthroughYaw);
+    const cos = Math.cos(this.walkthroughYaw);
+    const nextX = this.camera.position.x - sin * forward + cos * strafe;
+    const nextZ = this.camera.position.z - cos * forward - sin * strafe;
+    const marginX = Math.max(1, this.roomWidthFt / 2 - 0.8);
+    const marginZ = Math.max(1, this.roomLengthFt / 2 - 0.8);
+    this.camera.position.x = Math.max(-marginX, Math.min(marginX, nextX));
+    this.camera.position.z = Math.max(-marginZ, Math.min(marginZ, nextZ));
+  }
   async uploadFurniture(event: Event) {
     if (this.placedItems.filter(p => p.imageData).length >= 5) { this.photoError = 'You can add up to five furniture photos per design.'; (event.target as HTMLInputElement).value = ''; return; }
     const photo = await this.readPhoto(event); if (!photo) return;
@@ -352,11 +457,28 @@ export class DesignerComponent implements OnInit, AfterViewInit, OnDestroy {
     });
   }
 
-  // KEYBOARD SHORTCUTS FOR MOVING & ROTATING
+  // KEYBOARD SHORTCUTS FOR MOVING, WALKTHROUGH & ROTATING
+  @HostListener('window:keyup', ['$event'])
+  onKeyUp(e: KeyboardEvent) {
+    this.walkKeys.delete(e.key.toLowerCase());
+  }
+
+  @HostListener('window:blur')
+  onWindowBlur() {
+    this.walkKeys.clear();
+  }
+
   @HostListener('window:keydown', ['$event'])
   onKeyDown(e: KeyboardEvent) {
     if ((e.target as HTMLElement)?.closest('input,textarea,select,[contenteditable=true]')) return;
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? this.redo() : this.undo(); return; }
+    const lower = e.key.toLowerCase();
+    if (this.viewMode === 'WALKTHROUGH' && ['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(lower)) {
+      e.preventDefault();
+      this.walkthroughAutoTour = false;
+      this.walkKeys.add(lower);
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && lower === 'z') { e.preventDefault(); e.shiftKey ? this.redo() : this.undo(); return; }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') { e.preventDefault(); this.redo(); return; }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd') { e.preventDefault(); this.duplicateSelected(); return; }
     if (e.ctrlKey || e.metaKey || e.altKey) return;
@@ -437,9 +559,37 @@ export class DesignerComponent implements OnInit, AfterViewInit, OnDestroy {
     if (this.placedItems.length) this.rebuildAllMeshes();
 
     // Render loop
+    let lastTick = performance.now();
     const animate = () => {
       this.animationFrameId = requestAnimationFrame(animate);
-      if (this.controls) this.controls.update();
+      const now = performance.now();
+      const dt = Math.min(0.05, (now - lastTick) / 1000);
+      lastTick = now;
+
+      if (this.viewMode === 'WALKTHROUGH' && this.camera) {
+        if (this.walkthroughAutoTour) {
+          this.walkthroughTourTime += dt * 0.45;
+          const rx = Math.max(2, this.roomWidthFt * 0.34);
+          const rz = Math.max(2, this.roomLengthFt * 0.34);
+          const t = this.walkthroughTourTime;
+          const x = rx * Math.sin(t);
+          const z = rz * Math.sin(t * 0.7);
+          const nx = rx * Math.sin(t + 0.08);
+          const nz = rz * Math.sin((t + 0.08) * 0.7);
+          this.camera.position.set(x, 5.5, z);
+          this.camera.lookAt(nx, 4.8, nz);
+        } else {
+          const speed = 10 * dt;
+          let fwd = 0, strafe = 0;
+          if (this.walkKeys.has('w') || this.walkKeys.has('arrowup')) fwd += speed;
+          if (this.walkKeys.has('s') || this.walkKeys.has('arrowdown')) fwd -= speed;
+          if (this.walkKeys.has('d') || this.walkKeys.has('arrowright')) strafe += speed;
+          if (this.walkKeys.has('a') || this.walkKeys.has('arrowleft')) strafe -= speed;
+          if (fwd || strafe) this.walkStep(fwd, strafe);
+        }
+      } else if (this.controls) {
+        this.controls.update();
+      }
       if (this.viewMode !== 'TOP_DOWN' && !document.hidden) this.renderer.render(this.scene, this.camera);
     };
     animate();
@@ -541,6 +691,54 @@ export class DesignerComponent implements OnInit, AfterViewInit, OnDestroy {
     const baseBack = new THREE.Mesh(baseBackGeo, baseMat);
     baseBack.position.set(0, 0.2, -l / 2 + 0.05);
     this.roomMeshGroup.add(baseBack);
+
+    // 2D Floor Plan Underlay on Floor
+    if (this.floorPlanImage) {
+      const fpTex = new THREE.TextureLoader().load(this.floorPlanImage);
+      fpTex.colorSpace = THREE.SRGBColorSpace;
+      const fpGeo = new THREE.PlaneGeometry(w, l);
+      const fpMat = new THREE.MeshBasicMaterial({
+        map: fpTex,
+        transparent: true,
+        opacity: this.floorPlanOpacity,
+        depthWrite: false
+      });
+      const fpMesh = new THREE.Mesh(fpGeo, fpMat);
+      fpMesh.rotation.x = -Math.PI / 2;
+      fpMesh.position.y = 0.02;
+      this.roomMeshGroup.add(fpMesh);
+    }
+
+    // Extruded 3D Walls from 2D Floor Plan
+    if (this.floorPlanWalls.length) {
+      const extrudedMat = new THREE.MeshStandardMaterial({ color: wallColorHex, roughness: 0.78 });
+      const capMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.5 });
+      const minDim = Math.min(w, l);
+      for (const wall of this.floorPlanWalls) {
+        const wx1 = (wall.x1 - 0.5) * w;
+        const wz1 = (wall.z1 - 0.5) * l;
+        const wx2 = (wall.x2 - 0.5) * w;
+        const wz2 = (wall.z2 - 0.5) * l;
+        const segLen = Math.hypot(wx2 - wx1, wz2 - wz1);
+        if (segLen < 0.2) continue;
+        const thick = Math.max(0.28, wall.thickness * minDim);
+        const angle = -Math.atan2(wz2 - wz1, wx2 - wx1);
+        const cx = (wx1 + wx2) / 2;
+        const cz = (wz1 + wz2) / 2;
+
+        const wallBox = new THREE.Mesh(new THREE.BoxGeometry(segLen, h, thick), extrudedMat);
+        wallBox.position.set(cx, h / 2, cz);
+        wallBox.rotation.y = angle;
+        wallBox.castShadow = true;
+        wallBox.receiveShadow = true;
+        this.roomMeshGroup.add(wallBox);
+
+        const cap = new THREE.Mesh(new THREE.BoxGeometry(segLen, 0.08, thick + 0.04), capMat);
+        cap.position.set(cx, h + 0.04, cz);
+        cap.rotation.y = angle;
+        this.roomMeshGroup.add(cap);
+      }
+    }
 
     this.scene.add(this.roomMeshGroup);
   }
@@ -774,6 +972,14 @@ export class DesignerComponent implements OnInit, AfterViewInit, OnDestroy {
     if (!this.renderer || !this.camera || !this.scene) return;
     this.pointerDownPos = { x: event.clientX, y: event.clientY };
 
+    if (this.viewMode === 'WALKTHROUGH') {
+      this.walkthroughAutoTour = false;
+      this.isLookingWalkthrough = true;
+      this.lookPrev = { x: event.clientX, y: event.clientY };
+      this.renderer.domElement.setPointerCapture(event.pointerId);
+      return;
+    }
+
     const { raycaster } = this.getRaycaster(event);
     const meshes = Array.from(this.furnitureMeshMap.values()).filter(mesh => mesh.visible);
     const intersects = raycaster.intersectObjects(meshes, true);
@@ -810,6 +1016,17 @@ export class DesignerComponent implements OnInit, AfterViewInit, OnDestroy {
   }
 
   on3DPointerMove(event: PointerEvent) {
+    if (this.viewMode === 'WALKTHROUGH' && this.isLookingWalkthrough && this.camera) {
+      const dx = event.clientX - this.lookPrev.x;
+      const dy = event.clientY - this.lookPrev.y;
+      this.lookPrev = { x: event.clientX, y: event.clientY };
+      this.walkthroughYaw -= dx * 0.005;
+      this.walkthroughPitch = Math.max(-1.1, Math.min(1.1, this.walkthroughPitch - dy * 0.005));
+      this.camera.rotation.order = 'YXZ';
+      this.camera.rotation.y = this.walkthroughYaw;
+      this.camera.rotation.x = this.walkthroughPitch;
+      return;
+    }
     if (!this.isDragging3D || !this.selectedFurniture || this.selectedFurniture.locked || !this.renderer) return;
 
     const { raycaster } = this.getRaycaster(event);
@@ -834,6 +1051,7 @@ export class DesignerComponent implements OnInit, AfterViewInit, OnDestroy {
   }
 
   on3DPointerUp(event: PointerEvent) {
+    this.isLookingWalkthrough = false;
     if (this.isDragging3D) {
       this.isDragging3D = false;
       if (this.controls) this.controls.enabled = true;
@@ -1003,23 +1221,39 @@ export class DesignerComponent implements OnInit, AfterViewInit, OnDestroy {
   }
 
   // 8. VIEW SWITCHER & 2D CANVAS DRAWING
-  setViewMode(mode: '3D' | 'TOP_DOWN' | 'FRONT') {
+  setViewMode(mode: '3D' | 'TOP_DOWN' | 'FRONT' | 'WALKTHROUGH') {
     this.viewMode = mode;
+    this.walkKeys.clear();
+    if (mode !== 'WALKTHROUGH') this.walkthroughAutoTour = false;
     if (this.camera && this.controls) {
-      if (mode === '3D') {
-        this.camera.position.set(16, 14, 20);
-        this.controls.target.set(0, 2, 0);
-        this.controls.maxPolarAngle = Math.PI / 2 - 0.05;
-      } else if (mode === 'TOP_DOWN') {
-        this.camera.position.set(0, 34, 0.01);
-        this.controls.target.set(0, 0, 0);
-        this.controls.maxPolarAngle = Math.PI;
-      } else if (mode === 'FRONT') {
-        this.camera.position.set(0, this.roomHeightFt / 2, 26);
-        this.controls.target.set(0, this.roomHeightFt / 2, 0);
-        this.controls.maxPolarAngle = Math.PI / 2;
+      if (mode === 'WALKTHROUGH') {
+        this.camera.fov = 68;
+        this.camera.updateProjectionMatrix();
+        this.controls.enabled = false;
+        this.camera.position.set(0, 5.5, this.roomLengthFt * 0.35);
+        this.walkthroughYaw = 0;
+        this.walkthroughPitch = -0.05;
+        this.camera.rotation.order = 'YXZ';
+        this.camera.rotation.set(this.walkthroughPitch, this.walkthroughYaw, 0);
+      } else {
+        this.camera.fov = 45;
+        this.camera.updateProjectionMatrix();
+        this.controls.enabled = true;
+        if (mode === '3D') {
+          this.camera.position.set(16, 14, 20);
+          this.controls.target.set(0, 2, 0);
+          this.controls.maxPolarAngle = Math.PI / 2 - 0.05;
+        } else if (mode === 'TOP_DOWN') {
+          this.camera.position.set(0, 34, 0.01);
+          this.controls.target.set(0, 0, 0);
+          this.controls.maxPolarAngle = Math.PI;
+        } else if (mode === 'FRONT') {
+          this.camera.position.set(0, this.roomHeightFt / 2, 26);
+          this.controls.target.set(0, this.roomHeightFt / 2, 0);
+          this.controls.maxPolarAngle = Math.PI / 2;
+        }
+        this.controls.update();
       }
-      this.controls.update();
     }
     this.schedule(() => this.draw2DCanvas(), 0);
   }
@@ -1059,6 +1293,23 @@ export class DesignerComponent implements OnInit, AfterViewInit, OnDestroy {
     ctx.fillStyle = floorHex;
     ctx.fillRect(startX, startY, roomPxW, roomPxH);
 
+    // 2D Floor Plan Underlay
+    if (this.floorPlanImage) {
+      if (this.floorPlan2DSrc !== this.floorPlanImage) {
+        this.floorPlan2DSrc = this.floorPlanImage;
+        const img = new Image();
+        img.onload = () => { if (!this.destroyed) this.draw2DCanvas(); };
+        img.src = this.floorPlanImage;
+        this.floorPlan2DImage = img;
+      }
+      if (this.floorPlan2DImage?.complete && this.floorPlan2DImage.naturalWidth > 0) {
+        ctx.save();
+        ctx.globalAlpha = this.floorPlanOpacity;
+        ctx.drawImage(this.floorPlan2DImage, startX, startY, roomPxW, roomPxH);
+        ctx.restore();
+      }
+    }
+
     // 1-Foot Measurement Grid
     ctx.strokeStyle = 'rgba(0, 0, 0, 0.12)';
     ctx.lineWidth = 1;
@@ -1073,6 +1324,27 @@ export class DesignerComponent implements OnInit, AfterViewInit, OnDestroy {
       ctx.moveTo(startX, startY + y * scale);
       ctx.lineTo(startX + roomPxW, startY + y * scale);
       ctx.stroke();
+    }
+
+    // Extruded 2D Floor Plan Walls
+    if (this.floorPlanWalls.length) {
+      ctx.save();
+      ctx.lineCap = 'square';
+      const minPx = Math.min(roomPxW, roomPxH);
+      for (const wall of this.floorPlanWalls) {
+        const x1 = startX + wall.x1 * roomPxW;
+        const y1 = startY + wall.z1 * roomPxH;
+        const x2 = startX + wall.x2 * roomPxW;
+        const y2 = startY + wall.z2 * roomPxH;
+        const lw = Math.max(3, wall.thickness * minPx);
+        ctx.strokeStyle = '#0f172a';
+        ctx.lineWidth = lw;
+        ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+        ctx.strokeStyle = this.wallColor;
+        ctx.lineWidth = Math.max(1.5, lw - 3);
+        ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+      }
+      ctx.restore();
     }
 
     // Outer Room Walls

@@ -1,0 +1,117 @@
+<div class="fp3d-page">
+  <header class="fp3d-topbar">
+    <div class="fp3d-brand">
+      <span class="fp3d-badge">2D → 3D</span>
+      <input class="fp3d-title" aria-label="Walkthrough title" [(ngModel)]="projectName" maxlength="160">
+    </div>
+
+    <div class="fp3d-views">
+      <button type="button" [class.active]="viewMode === 'WALKTHROUGH'" (click)="setViewMode('WALKTHROUGH')">
+        <i class="fa-solid fa-person-walking"></i> Walkthrough
+      </button>
+      <button type="button" [class.active]="viewMode === 'ORBIT'" (click)="setViewMode('ORBIT')">
+        <i class="fa-solid fa-cube"></i> 3D Orbit
+      </button>
+      <button type="button" [class.active]="viewMode === 'TOP'" (click)="setViewMode('TOP')">
+        <i class="fa-solid fa-layer-group"></i> Top View
+      </button>
+    </div>
+
+    <div class="fp3d-actions">
+      <a routerLink="/designer" class="fp3d-btn">Open 3D Studio</a>
+      <button type="button" class="fp3d-btn primary" [disabled]="!floorPlanImage || saving" (click)="saveAndOpenInStudio()">
+        <i class="fa-solid fa-floppy-disk"></i> {{ saving ? 'Saving…' : 'Save & Furnish in Studio' }}
+      </button>
+    </div>
+  </header>
+
+  <div class="fp3d-body">
+    <aside class="fp3d-sidebar">
+      <div class="fp3d-intro">
+        <span>FLOOR PLAN CONVERTER</span>
+        <h2>2D Plan to 3D Walkthrough</h2>
+        <p>Upload, drop, or press <strong>Ctrl+V</strong> to paste any 2D floor plan and walk through it in 3D.</p>
+      </div>
+
+      <label
+        class="fp3d-dropzone"
+        [class.drag-over]="dragOver"
+        for="fp3d-file"
+        (dragover)="$event.preventDefault(); dragOver = true"
+        (dragleave)="dragOver = false"
+        (drop)="onDrop($event)"
+      >
+        <img *ngIf="floorPlanImage" [src]="floorPlanImage" alt="Uploaded 2D floor plan">
+        <i *ngIf="!floorPlanImage" class="fa-solid fa-compass-drafting"></i>
+        <strong>{{ floorPlanImage ? 'Replace 2D floor plan' : 'Drop or choose 2D floor plan' }}</strong>
+        <small>JPG, PNG or WebP · or press Ctrl+V</small>
+      </label>
+      <input id="fp3d-file" type="file" hidden accept="image/jpeg,image/png,image/webp" (change)="onFileSelected($event)">
+
+      <button type="button" class="fp3d-paste-btn" (click)="pasteFromClipboard()">
+        <i class="fa-solid fa-paste"></i> Paste image from clipboard (Ctrl+V)
+      </button>
+
+      <p class="fp3d-error" *ngIf="error" role="alert">{{ error }}</p>
+      <p class="fp3d-status" *ngIf="status && !error">{{ status }}</p>
+
+      <div class="fp3d-controls" *ngIf="floorPlanImage">
+        <div class="fp3d-stat">
+          <span>Detected 3D walls</span>
+          <strong>{{ walls.length }}</strong>
+        </div>
+
+        <label>
+          Wall detection sensitivity ({{ threshold }})
+          <input type="range" min="60" max="210" step="5" [(ngModel)]="threshold" (change)="reanalyze(false)">
+        </label>
+
+        <label>
+          Floor plan underlay opacity ({{ (floorPlanOpacity * 100) | number:'1.0-0' }}%)
+          <input type="range" min="0" max="1" step="0.05" [(ngModel)]="floorPlanOpacity" (ngModelChange)="buildRoom()">
+        </label>
+
+        <label>
+          Wall height ({{ ceilingHeightFt }} ft)
+          <input type="range" min="7" max="18" step="0.5" [(ngModel)]="ceilingHeightFt" (ngModelChange)="buildRoom()">
+        </label>
+
+        <label class="fp3d-color">
+          Wall color
+          <input type="color" [(ngModel)]="wallColor" (ngModelChange)="buildRoom()">
+        </label>
+
+        <button type="button" class="fp3d-clear" (click)="clearPlan()">
+          <i class="fa-solid fa-trash"></i> Clear floor plan
+        </button>
+      </div>
+    </aside>
+
+    <main class="fp3d-viewport-wrap">
+      <div class="fp3d-canvas" #viewportRef></div>
+
+      <div class="fp3d-empty-hint" *ngIf="!floorPlanImage">
+        <i class="fa-solid fa-paste"></i>
+        <strong>Paste (Ctrl+V) or upload a 2D floor plan on the left</strong>
+        <span>Dark architectural wall lines will automatically extrude into a 3D walkthrough.</span>
+      </div>
+
+      <div class="fp3d-hud" *ngIf="viewMode === 'WALKTHROUGH'">
+        <div class="fp3d-pad">
+          <button type="button" (click)="walkStep(1.5, 0)" title="Forward (W / ↑)"><i class="fa-solid fa-arrow-up"></i></button>
+          <div>
+            <button type="button" (click)="walkStep(0, -1.5)" title="Left (A / ←)"><i class="fa-solid fa-arrow-left"></i></button>
+            <button type="button" (click)="walkStep(-1.5, 0)" title="Back (S / ↓)"><i class="fa-solid fa-arrow-down"></i></button>
+            <button type="button" (click)="walkStep(0, 1.5)" title="Right (D / →)"><i class="fa-solid fa-arrow-right"></i></button>
+          </div>
+        </div>
+        <div class="fp3d-hud-info">
+          <span><strong>Controls:</strong> WASD / Arrows to walk · Drag to look 360°</span>
+          <button type="button" [class.active]="autoTour" (click)="toggleAutoTour()">
+            {{ autoTour ? 'Pause Auto-Tour' : 'Start Auto-Tour' }}
+          </button>
+        </div>
+      </div>
+    </main>
+  </div>
+</div>

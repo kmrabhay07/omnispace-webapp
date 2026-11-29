@@ -1,5 +1,13 @@
 import { PlacedFurniture } from './furniture-item.model';
 
+export interface FloorPlanWall {
+  x1: number;
+  z1: number;
+  x2: number;
+  z2: number;
+  thickness: number;
+}
+
 export interface DesignProject {
   unitSystem?: 'ft' | 'm';
   snapMode?: 'off' | 'grid' | 'wall' | 'objects';
@@ -18,6 +26,9 @@ export interface DesignProject {
   floorTexture: 'WOOD' | 'TILE' | 'CARPET' | 'CONCRETE';
   placedFurniture: PlacedFurniture[];
   roomPhoto?: string;
+  floorPlanImage?: string;
+  floorPlanOpacity?: number;
+  floorPlanWalls?: FloorPlanWall[];
   createdAt?: string;
   updatedAt?: string;
 }

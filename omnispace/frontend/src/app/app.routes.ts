@@ -9,6 +9,7 @@ export const routes: Routes = [
   { path: 'properties/:id', loadComponent: () => import('./pages/properties/property-detail/property-detail.component').then(m => m.PropertyDetailComponent) },
   { path: 'my-properties', canActivate: [authGuard], loadComponent: () => import('./pages/properties/my-properties.component').then(m => m.MyPropertiesComponent) },
   { path: 'designs', canActivate: [authGuard], loadComponent: () => import('./pages/designer/design-gallery.component').then(m => m.DesignGalleryComponent) },
+  { path: 'floorplan-3d', loadComponent: () => import('./pages/floorplan-3d/floorplan-3d.component').then(m => m.Floorplan3dComponent) },
   { path: 'designer', canActivate: [authGuard], canDeactivate: [(component: { canLeave: () => boolean }) => component.canLeave()], loadComponent: () => import('./pages/designer/designer.component').then(m => m.DesignerComponent) },
   { path: 'chats', canActivate: [authGuard], loadComponent: () => import('./pages/chats/chats.component').then(m => m.ChatsComponent) },
   { path: 'login', loadComponent: () => import('./pages/auth/login/login.component').then(m => m.LoginComponent) },
