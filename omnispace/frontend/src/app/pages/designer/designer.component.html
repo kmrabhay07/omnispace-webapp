@@ -17,6 +17,9 @@
           <button [class.active]="viewMode === 'FRONT'" (click)="setViewMode('FRONT')">
             <i class="fa-solid fa-vr-cardboard"></i> Elevation
           </button>
+          <button [class.active]="viewMode === 'WALKTHROUGH'" (click)="setViewMode('WALKTHROUGH')">
+            <i class="fa-solid fa-person-walking"></i> Walkthrough
+          </button>
         </div>
 
         <div class="toolbar-actions">
@@ -79,6 +82,19 @@
             <div class="photo-heading"><span>02</span><div><h3>Bring in your furniture</h3><p>Add a sofa, table or decor photo to the scene.</p></div></div>
             <label class="upload-card furniture-upload" for="furniture-upload"><i class="fa-solid fa-plus"></i><strong>Add furniture photo</strong><small>Transparent PNG works best</small></label>
             <input id="furniture-upload" class="file-input" type="file" accept="image/jpeg,image/png,image/webp" (change)="uploadFurniture($event)">
+            <div class="photo-divider"></div>
+            <div class="photo-heading"><span>03</span><div><h3>2D Floor Plan → 3D Walkthrough</h3><p>Upload a 2D blueprint to auto-extrude 3D walls and walk inside.</p></div></div>
+            <label class="upload-card floorplan-upload" for="floorplan-upload"><img *ngIf="floorPlanImage" [src]="floorPlanImage" alt="2D floor plan"><i *ngIf="!floorPlanImage" class="fa-solid fa-compass-drafting"></i><strong>{{ floorPlanImage ? 'Replace 2D floor plan' : 'Upload 2D floor plan' }}</strong><small>JPG, PNG or WebP · dark walls on light background works best</small></label>
+            <input id="floorplan-upload" class="file-input" type="file" accept="image/jpeg,image/png,image/webp" (change)="uploadFloorPlan($event)">
+            <div class="floorplan-controls" *ngIf="floorPlanImage">
+              <div class="floorplan-meta"><span>Detected walls: <strong>{{ floorPlanWalls.length }}</strong></span><button type="button" class="text-button" (click)="removeFloorPlan()">Clear plan</button></div>
+              <label>Wall sensitivity ({{ floorPlanThreshold }})<input type="range" min="60" max="210" step="5" [(ngModel)]="floorPlanThreshold" (change)="rebuildFloorPlanWalls(false)"></label>
+              <label>Floor underlay opacity ({{ (floorPlanOpacity * 100) | number:'1.0-0' }}%)<input type="range" min="0" max="1" step="0.05" [ngModel]="floorPlanOpacity" (ngModelChange)="updateFloorPlanOpacity($event)"></label>
+              <div class="floorplan-actions">
+                <button type="button" class="btn btn-primary" (click)="setViewMode('WALKTHROUGH')"><i class="fa-solid fa-person-walking"></i> 3D Walkthrough</button>
+                <button type="button" class="tool-btn" (click)="toggleWalkthroughTour()">{{ walkthroughAutoTour ? 'Pause tour' : 'Auto-Tour' }}</button>
+              </div>
+            </div>
             <p class="photo-note photo-info"><i class="fa-solid fa-circle-info"></i> Photos appear as flat panels, not 3D models. Select one to move, rotate or resize it.</p>
             <p class="photo-error" role="alert" *ngIf="photoError">{{ photoError }}</p><p class="photo-success" role="status" *ngIf="saveMessage">{{ saveMessage }}</p>
             <button class="restore-button" (click)="restoreLastDesign()">Open latest saved design</button><p class="photo-note">Projects autosave to your account after each change.</p>
@@ -170,7 +186,7 @@
 
         <!-- 3D / 2D CANVAS VIEWPORT -->
         <main class="canvas-viewport" #viewportContainer>
-          <div class="viewport-label" *ngIf="!selectedFurniture"><span class="live-dot"></span><div><strong>{{ viewMode === '3D' ? 'Your space in 3D' : (viewMode === 'TOP_DOWN' ? 'Floor plan' : 'Elevation') }}</strong><small>{{ roomWidthFt }} × {{ roomLengthFt }} ft · {{ placedItems.length }} pieces</small></div></div>
+          <div class="viewport-label" *ngIf="!selectedFurniture"><span class="live-dot"></span><div><strong>{{ viewMode === 'WALKTHROUGH' ? '3D Walkthrough' : (viewMode === '3D' ? 'Your space in 3D' : (viewMode === 'TOP_DOWN' ? 'Floor plan' : 'Elevation')) }}</strong><small>{{ roomWidthFt }} × {{ roomLengthFt }} ft · {{ floorPlanWalls.length ? floorPlanWalls.length + ' walls · ' : '' }}{{ placedItems.length }} pieces</small></div></div>
           <!-- THREE.JS 3D CANVAS CONTAINER -->
           <div class="threejs-canvas-wrapper" #threeCanvasContainer [style.display]="viewMode !== 'TOP_DOWN' ? 'block' : 'none'"></div>
 
@@ -191,6 +207,25 @@
             <div class="hint-pill"><i class="fa-solid fa-arrows-up-down-left-right"></i> <strong>Touch or drag an object</strong> to Move</div>
             <div class="hint-pill"><i class="fa-solid fa-computer-mouse"></i> Left Click Floor: <strong>Orbit Camera</strong></div>
             <div class="hint-pill"><i class="fa-solid fa-keyboard"></i> Arrow Keys: <strong>Nudge Position</strong></div>
+          </div>
+
+          <!-- 3D WALKTHROUGH HUD -->
+          <div class="walkthrough-hud" *ngIf="viewMode === 'WALKTHROUGH'">
+            <div class="walkthrough-pad">
+              <button type="button" (click)="walkStep(1.5, 0)" title="Walk Forward (W / ↑)"><i class="fa-solid fa-arrow-up"></i></button>
+              <div class="walkthrough-pad-row">
+                <button type="button" (click)="walkStep(0, -1.5)" title="Strafe Left (A / ←)"><i class="fa-solid fa-arrow-left"></i></button>
+                <button type="button" (click)="walkStep(-1.5, 0)" title="Walk Back (S / ↓)"><i class="fa-solid fa-arrow-down"></i></button>
+                <button type="button" (click)="walkStep(0, 1.5)" title="Strafe Right (D / →)"><i class="fa-solid fa-arrow-right"></i></button>
+              </div>
+            </div>
+            <div class="walkthrough-info">
+              <span><strong>Walkthrough:</strong> WASD / Arrows to walk · Drag to look 360°</span>
+              <div class="walkthrough-btns">
+                <button type="button" [class.active]="walkthroughAutoTour" (click)="toggleWalkthroughTour()">{{ walkthroughAutoTour ? 'Pause Auto-Tour' : 'Start Auto-Tour' }}</button>
+                <button type="button" (click)="setViewMode('3D')">Exit Walkthrough</button>
+              </div>
+            </div>
           </div>
 
           <!-- SELECTED ITEM FLOATING CONTROLLER -->

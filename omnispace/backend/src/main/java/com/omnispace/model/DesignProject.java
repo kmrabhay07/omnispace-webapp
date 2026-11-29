@@ -25,9 +25,20 @@ public class DesignProject {
     @Pattern(regexp = "#[0-9A-Fa-f]{6}") private String floorColor = "#E2D4C3";
     @NotNull @Pattern(regexp = "WOOD|TILE|CARPET|CONCRETE") private String floorTexture = "WOOD";
     @Size(max = 700000) private String roomPhoto;
+    @Size(max = 700000) private String floorPlanImage;
+    @DecimalMin("0") @DecimalMax("1") private Double floorPlanOpacity;
+    @Size(max = 300) @Valid private List<@NotNull FloorPlanWall> floorPlanWalls = new ArrayList<>();
     @Size(max = 100) @Valid private List<@NotNull PlacedFurniture> placedFurniture = new ArrayList<>();
     private Instant createdAt;
     private Instant updatedAt;
+    @Data
+    public static class FloorPlanWall {
+        @NotNull @DecimalMin("0") @DecimalMax("1") private Double x1;
+        @NotNull @DecimalMin("0") @DecimalMax("1") private Double z1;
+        @NotNull @DecimalMin("0") @DecimalMax("1") private Double x2;
+        @NotNull @DecimalMin("0") @DecimalMax("1") private Double z2;
+        @NotNull @DecimalMin("0.002") @DecimalMax("0.2") private Double thickness;
+    }
     @Data
     public static class PlacedFurniture {
         private Boolean locked;
