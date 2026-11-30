@@ -1,7 +1,7 @@
 import { AfterViewInit, ChangeDetectorRef, Component, ElementRef, HostListener, OnDestroy, ViewChild, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { Router, RouterLink } from '@angular/router';
+import { Router } from '@angular/router';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { FloorPlanWall } from '../../core/models/design-project.model';
@@ -38,7 +38,7 @@ type HouseThemeKey = keyof typeof HOUSE_THEMES;
 @Component({
   selector: 'app-floorplan-3d',
   standalone: true,
-  imports: [CommonModule, FormsModule, RouterLink],
+  imports: [CommonModule, FormsModule],
   templateUrl: './floorplan-3d.component.html',
   styleUrl: './floorplan-3d.component.scss'
 })
@@ -552,9 +552,10 @@ export class Floorplan3dComponent implements AfterViewInit, OnDestroy {
       floorPlanWalls: this.walls,
       placedFurniture
     }).subscribe({
-      next: saved => {
+      next: () => {
         this.saving = false;
-        this.router.navigate(['/designer'], { queryParams: { designId: saved.id } });
+        this.status = 'Design saved to your account!';
+        this.cdr.markForCheck();
       },
       error: err => {
         this.saving = false;

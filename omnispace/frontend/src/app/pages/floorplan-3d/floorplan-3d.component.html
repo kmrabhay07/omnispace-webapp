@@ -21,9 +21,8 @@
       <button type="button" class="fp3d-btn" [disabled]="!floorPlanImage" (click)="downloadSnapshot()" title="Download 3D PNG snapshot">
         <i class="fa-solid fa-camera"></i> Export PNG
       </button>
-      <a routerLink="/designer" class="fp3d-btn">Open 3D Studio</a>
       <button type="button" class="fp3d-btn primary" [disabled]="!floorPlanImage || saving" (click)="saveAndOpenInStudio()">
-        <i class="fa-solid fa-wand-magic-sparkles"></i> {{ saving ? 'Saving…' : 'Save & Furnish in Studio' }}
+        <i class="fa-solid fa-bookmark"></i> {{ saving ? 'Saving…' : 'Save Design' }}
       </button>
     </div>
   </header>

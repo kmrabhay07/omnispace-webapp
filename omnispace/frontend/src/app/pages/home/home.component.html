@@ -9,7 +9,7 @@
         <p>From the place you fall in love with to the room you imagine. Discover properties and bring your vision to life in 3D.</p>
         <div class="hero-actions">
           <a routerLink="/properties" class="btn btn-primary">Explore spaces <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></a>
-          <a routerLink="/designer" class="studio-link"><span class="play-icon"><i class="fa-solid fa-cube" aria-hidden="true"></i></span> Enter the studio</a>
+          <a routerLink="/floorplan-3d" class="studio-link"><span class="play-icon"><i class="fa-solid fa-cube" aria-hidden="true"></i></span> Open 2D to 3D</a>
         </div>
         <div class="hero-footnote"><span class="fine-line"></span> YOUR SPACE. YOUR POINT OF VIEW.</div>
       </div>
@@ -60,7 +60,7 @@
         </svg>
         <div class="palette-control"><div><span class="eyebrow">PALETTE PREVIEW</span><strong>{{ moods[selectedMood].name }}</strong></div><div class="swatches" role="group" aria-label="Preview room palette"><button *ngFor="let mood of moods; index as i" [style.background]="mood.wall" [class.selected]="selectedMood === i" [attr.aria-pressed]="selectedMood === i" [attr.aria-label]="mood.name" (click)="selectedMood = i"></button></div></div>
       </div>
-      <div class="studio-copy"><span class="eyebrow">THE OMNISPACE STUDIO</span><h2>A little imagination.<br><em>A whole new room.</em></h2><p>See the potential before you move a thing. Bring in a room photo, arrange furniture in 3D, and find the colours that feel like you.</p><ul><li><span>01</span> Start with your room</li><li><span>02</span> Make space for your ideas</li><li><span>03</span> Save a vision worth sharing</li></ul><a routerLink="/designer" class="btn btn-secondary">Create your space <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></a><span class="studio-caption">Your room. Your pace. Your perspective.</span></div>
+      <div class="studio-copy"><span class="eyebrow">THE OMNISPACE STUDIO</span><h2>A little imagination.<br><em>A whole new room.</em></h2><p>See the potential before you move a thing. Bring in a room photo, arrange furniture in 3D, and find the colours that feel like you.</p><ul><li><span>01</span> Start with your room</li><li><span>02</span> Make space for your ideas</li><li><span>03</span> Save a vision worth sharing</li></ul><a routerLink="/floorplan-3d" class="btn btn-secondary">Try 2D to 3D <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></a><span class="studio-caption">Your room. Your pace. Your perspective.</span></div>
     </div>
   </section>
 
