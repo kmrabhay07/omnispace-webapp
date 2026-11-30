@@ -18,81 +18,18 @@ import {
   RoomZone
 } from '../../core/utils/floor-plan-parser';
 import { disposeObject } from '../../core/utils/three-resources';
+import {
+  addDetailedRoomFurniture,
+  addExteriorSite,
+  buildOpening3D,
+  createPlankFloorTexture,
+  createRoomLabelSprite,
+  createTileFloorTexture,
+  HOUSE_THEMES,
+  splitWallsAroundWindows
+} from './floorplan-3d-scene.helpers';
 
-type HouseThemeKey = 'VIBRANT' | 'MEDITERRANEAN' | 'NORDIC' | 'NIGHT';
-
-interface HouseTheme {
-  name: string;
-  swatch: string;
-  sky: number;
-  floor: number;
-  wall: string;
-  trim: number;
-  rooms: Record<RoomZone['kind'], { floor: number; accent: number; hex: string }>;
-}
-
-const HOUSE_THEMES: Record<HouseThemeKey, HouseTheme> = {
-  VIBRANT: {
-    name: 'Vibrant Dollhouse',
-    swatch: 'linear-gradient(135deg, #f97316, #ec4899, #8b5cf6)',
-    sky: 0xdbeafe,
-    floor: 0xe6ccb2,
-    wall: '#FFF8F0',
-    trim: 0xfb923c,
-    rooms: {
-      living: { floor: 0xfde68a, accent: 0xf97316, hex: '#fbbf24' },
-      bedroom: { floor: 0xddd6fe, accent: 0x8b5cf6, hex: '#a78bfa' },
-      kitchen: { floor: 0xbbf7d0, accent: 0x10b981, hex: '#34d399' },
-      study: { floor: 0xfecdd3, accent: 0xf43f5e, hex: '#fb7185' },
-      bath: { floor: 0xa5f3fc, accent: 0x06b6d4, hex: '#22d3ee' }
-    }
-  },
-  MEDITERRANEAN: {
-    name: 'Warm Sunlit Villa',
-    swatch: 'linear-gradient(135deg, #ea580c, #eab308, #14b8a6)',
-    sky: 0xfef3c7,
-    floor: 0xd9b99b,
-    wall: '#FEF2E4',
-    trim: 0xc2410c,
-    rooms: {
-      living: { floor: 0xfed7aa, accent: 0xea580c, hex: '#fb923c' },
-      bedroom: { floor: 0xfef08a, accent: 0xca8a04, hex: '#facc15' },
-      kitchen: { floor: 0x99f6e4, accent: 0x0d9488, hex: '#2dd4bf' },
-      study: { floor: 0xfecaca, accent: 0xdc2626, hex: '#f87171' },
-      bath: { floor: 0xbae6fd, accent: 0x0284c7, hex: '#38bdf8' }
-    }
-  },
-  NORDIC: {
-    name: 'Nordic Pastel',
-    swatch: 'linear-gradient(135deg, #60a5fa, #34d399, #a78bfa)',
-    sky: 0xe0f2fe,
-    floor: 0xe5d3b3,
-    wall: '#F8FAFC',
-    trim: 0x64748b,
-    rooms: {
-      living: { floor: 0xdbeafe, accent: 0x3b82f6, hex: '#60a5fa' },
-      bedroom: { floor: 0xe9d5ff, accent: 0x9333ea, hex: '#c084fc' },
-      kitchen: { floor: 0xd1fae5, accent: 0x059669, hex: '#34d399' },
-      study: { floor: 0xfce7f3, accent: 0xdb2777, hex: '#f472b6' },
-      bath: { floor: 0xcffafe, accent: 0x0891b2, hex: '#22d3ee' }
-    }
-  },
-  NIGHT: {
-    name: 'Twilight Lounge',
-    swatch: 'linear-gradient(135deg, #1e1b4b, #7c3aed, #ec4899)',
-    sky: 0x0f172a,
-    floor: 0x334155,
-    wall: '#E2E8F0',
-    trim: 0x8b5cf6,
-    rooms: {
-      living: { floor: 0x4c1d95, accent: 0xa855f7, hex: '#a855f7' },
-      bedroom: { floor: 0x312e81, accent: 0x6366f1, hex: '#818cf8' },
-      kitchen: { floor: 0x064e3b, accent: 0x10b981, hex: '#34d399' },
-      study: { floor: 0x831843, accent: 0xec4899, hex: '#f472b6' },
-      bath: { floor: 0x164e63, accent: 0x06b6d4, hex: '#22d3ee' }
-    }
-  }
-};
+type HouseThemeKey = keyof typeof HOUSE_THEMES;
 
 @Component({
   selector: 'app-floorplan-3d',
@@ -131,6 +68,7 @@ export class Floorplan3dComponent implements AfterViewInit, OnDestroy {
 
   autoFurnish = true;
   showOpenings = true;
+  showLabels = true;
   dollhouseCutaway = true;
   viewMode: 'WALKTHROUGH' | 'ORBIT' | 'TOP' = 'ORBIT';
   autoTour = false;
@@ -249,10 +187,44 @@ export class Floorplan3dComponent implements AfterViewInit, OnDestroy {
     this.wallColor = HOUSE_THEMES[key].wall;
     if (this.scene) {
       this.scene.background = new THREE.Color(HOUSE_THEMES[key].sky);
-      if (this.hemiLight) this.hemiLight.intensity = key === 'NIGHT' ? 0.35 : 0.75;
-      if (this.sunLight) this.sunLight.intensity = key === 'NIGHT' ? 0.45 : 0.95;
+      this.scene.fog = new THREE.FogExp2(HOUSE_THEMES[key].sky, 0.0045);
+      if (this.hemiLight) this.hemiLight.intensity = key === 'NIGHT' ? 0.35 : 0.8;
+      if (this.sunLight) this.sunLight.intensity = key === 'NIGHT' ? 0.45 : 1.05;
     }
     this.buildRoom();
+    this.drawMinimap();
+  }
+
+  get totalSqFt(): number {
+    return Math.round(this.roomWidthFt * this.roomLengthFt);
+  }
+
+  focusRoom(room: RoomZone) {
+    const cx = (room.x + room.width / 2 - 0.5) * this.roomWidthFt;
+    const cz = (room.z + room.depth / 2 - 0.5) * this.roomLengthFt;
+    if (!this.camera || !this.controls) return;
+    if (this.viewMode === 'WALKTHROUGH') {
+      this.autoTour = false;
+      this.camera.position.set(cx, 5.2, cz);
+      this.drawMinimap();
+    } else {
+      this.controls.target.set(cx, 1.4, cz);
+      if (this.viewMode === 'ORBIT') {
+        this.camera.position.set(cx + 10, Math.min(this.ceilingHeightFt * 1.5, 13), cz + 12);
+      }
+      this.controls.update();
+    }
+    this.status = `Focused on ${room.label} (${Math.round(room.width * this.roomWidthFt)}' × ${Math.round(room.depth * this.roomLengthFt)}')`;
+  }
+
+  downloadSnapshot() {
+    if (!this.renderer || !this.scene || !this.camera) return;
+    this.renderer.render(this.scene, this.camera);
+    const link = document.createElement('a');
+    link.download = `${(this.projectName || 'floorplan-3d').toLowerCase().replace(/[^a-z0-9]+/g, '-')}.png`;
+    link.href = this.renderer.domElement.toDataURL('image/png');
+    link.click();
+    this.status = 'Saved 3D PNG snapshot.';
   }
 
   async onFileSelected(event: Event) {
@@ -456,28 +428,45 @@ export class Floorplan3dComponent implements AfterViewInit, OnDestroy {
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(theme.sky);
+    this.scene.fog = new THREE.FogExp2(theme.sky, 0.0045);
 
     this.camera = new THREE.PerspectiveCamera(45, w / h, 0.1, 1000);
     this.renderer = new THREE.WebGLRenderer({ antialias: true });
     this.renderer.setSize(w, h);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.06;
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     container.innerHTML = '';
     container.appendChild(this.renderer.domElement);
 
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = true;
+    this.controls.dampingFactor = 0.07;
     this.controls.maxPolarAngle = Math.PI / 2 - 0.04;
 
-    this.hemiLight = new THREE.HemisphereLight(0xffffff, 0xfde68a, 0.75);
+    this.hemiLight = new THREE.HemisphereLight(0xffffff, 0xfde68a, 0.8);
     this.scene.add(this.hemiLight);
 
-    this.sunLight = new THREE.DirectionalLight(0xfffbeb, 0.95);
-    this.sunLight.position.set(20, 32, 18);
+    this.sunLight = new THREE.DirectionalLight(0xfffbeb, 1.05);
+    this.sunLight.position.set(22, 36, 20);
     this.sunLight.castShadow = true;
     this.sunLight.shadow.mapSize.set(2048, 2048);
+    this.sunLight.shadow.camera.left = -35;
+    this.sunLight.shadow.camera.right = 35;
+    this.sunLight.shadow.camera.top = 35;
+    this.sunLight.shadow.camera.bottom = -35;
+    this.sunLight.shadow.camera.near = 4;
+    this.sunLight.shadow.camera.far = 95;
+    this.sunLight.shadow.bias = -0.0004;
+    this.sunLight.shadow.normalBias = 0.03;
     this.scene.add(this.sunLight);
+
+    const fillLight = new THREE.DirectionalLight(0xe0f2fe, 0.32);
+    fillLight.position.set(-20, 18, -16);
+    this.scene.add(fillLight);
 
     this.buildRoom();
     this.setViewMode('ORBIT');
@@ -529,119 +518,6 @@ export class Floorplan3dComponent implements AfterViewInit, OnDestroy {
     tick();
   }
 
-  private addRoomFurniture(room: RoomZone, w: number, l: number, palette: { floor: number; accent: number }) {
-    const rw = room.width * w;
-    const rd = room.depth * l;
-    const cx = (room.x + room.width / 2 - 0.5) * w;
-    const cz = (room.z + room.depth / 2 - 0.5) * l;
-    if (rw < 3 || rd < 3) return;
-
-    const group = new THREE.Group();
-    group.position.set(cx, 0, cz);
-
-    // Colorful area rug
-    const rug = new THREE.Mesh(
-      new THREE.BoxGeometry(rw * 0.62, 0.05, rd * 0.62),
-      new THREE.MeshStandardMaterial({ color: palette.accent, roughness: 0.9 })
-    );
-    rug.position.y = 0.03;
-    rug.receiveShadow = true;
-    group.add(rug);
-
-    const woodMat = new THREE.MeshStandardMaterial({ color: 0x92400e, roughness: 0.6 });
-    const whiteMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.45 });
-    const accentMat = new THREE.MeshStandardMaterial({ color: palette.accent, roughness: 0.55 });
-
-    if (room.kind === 'living') {
-      const sofa = new THREE.Mesh(new THREE.BoxGeometry(Math.min(5.5, rw * 0.55), 1.6, 2.2), accentMat);
-      sofa.position.set(0, 0.8, -rd * 0.16);
-      sofa.castShadow = true;
-      group.add(sofa);
-      const cushionMat = new THREE.MeshStandardMaterial({ color: 0xfef3c7, roughness: 0.7 });
-      const cushionL = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.7, 0.6), cushionMat);
-      cushionL.position.set(-1.3, 1.75, -rd * 0.16);
-      group.add(cushionL);
-      const cushionR = cushionL.clone();
-      cushionR.position.x = 1.3;
-      group.add(cushionR);
-      const table = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.9, 1.5), woodMat);
-      table.position.set(0, 0.45, rd * 0.12);
-      table.castShadow = true;
-      group.add(table);
-      // Warm floor lamp
-      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 4.2, 8), woodMat);
-      pole.position.set(-rw * 0.3, 2.1, -rd * 0.25);
-      group.add(pole);
-      const shade = new THREE.Mesh(
-        new THREE.ConeGeometry(0.65, 0.9, 12),
-        new THREE.MeshStandardMaterial({ color: 0xfde68a, emissive: 0xf59e0b, emissiveIntensity: 0.35 })
-      );
-      shade.position.set(-rw * 0.3, 4.3, -rd * 0.25);
-      group.add(shade);
-    } else if (room.kind === 'bedroom') {
-      const frame = new THREE.Mesh(new THREE.BoxGeometry(Math.min(4.8, rw * 0.55), 0.7, Math.min(5.8, rd * 0.55)), woodMat);
-      frame.position.set(0, 0.35, 0);
-      frame.castShadow = true;
-      group.add(frame);
-      const duvet = new THREE.Mesh(new THREE.BoxGeometry(Math.min(4.5, rw * 0.5), 0.5, Math.min(4.2, rd * 0.4)), accentMat);
-      duvet.position.set(0, 0.85, 0.4);
-      duvet.castShadow = true;
-      group.add(duvet);
-      const pillow = new THREE.Mesh(new THREE.BoxGeometry(Math.min(3.6, rw * 0.4), 0.35, 1.0), whiteMat);
-      pillow.position.set(0, 0.95, -Math.min(2.0, rd * 0.2));
-      group.add(pillow);
-      if (rw > 6) {
-        const nightstand = new THREE.Mesh(new THREE.BoxGeometry(1.2, 1.4, 1.2), woodMat);
-        nightstand.position.set(-Math.min(3.2, rw * 0.34), 0.7, -Math.min(1.8, rd * 0.2));
-        group.add(nightstand);
-      }
-    } else if (room.kind === 'kitchen') {
-      const counter = new THREE.Mesh(new THREE.BoxGeometry(Math.min(5.2, rw * 0.6), 2.6, 1.8), whiteMat);
-      counter.position.set(0, 1.3, -rd * 0.22);
-      counter.castShadow = true;
-      group.add(counter);
-      const top = new THREE.Mesh(new THREE.BoxGeometry(Math.min(5.3, rw * 0.62), 0.15, 1.9), accentMat);
-      top.position.set(0, 2.65, -rd * 0.22);
-      group.add(top);
-      const dining = new THREE.Mesh(new THREE.BoxGeometry(Math.min(3.6, rw * 0.45), 2.2, 2.2), woodMat);
-      dining.position.set(0, 1.1, rd * 0.16);
-      dining.castShadow = true;
-      group.add(dining);
-    } else if (room.kind === 'study') {
-      const desk = new THREE.Mesh(new THREE.BoxGeometry(Math.min(4.2, rw * 0.55), 2.2, 2.0), woodMat);
-      desk.position.set(0, 1.1, 0);
-      desk.castShadow = true;
-      group.add(desk);
-      const monitor = new THREE.Mesh(new THREE.BoxGeometry(1.8, 1.1, 0.12), new THREE.MeshStandardMaterial({ color: 0x0f172a, emissive: 0x38bdf8, emissiveIntensity: 0.25 }));
-      monitor.position.set(0, 2.8, -0.35);
-      group.add(monitor);
-    } else {
-      const vanity = new THREE.Mesh(new THREE.BoxGeometry(Math.min(3.4, rw * 0.5), 2.1, 1.6), whiteMat);
-      vanity.position.set(0, 1.05, -rd * 0.2);
-      vanity.castShadow = true;
-      group.add(vanity);
-      const mirror = new THREE.Mesh(new THREE.BoxGeometry(Math.min(2.6, rw * 0.4), 1.8, 0.1), new THREE.MeshStandardMaterial({ color: 0xbae6fd, metalness: 0.7, roughness: 0.1 }));
-      mirror.position.set(0, 3.3, -rd * 0.25);
-      group.add(mirror);
-    }
-
-    // Corner indoor plant in larger rooms
-    if (rw > 5 && rd > 5) {
-      const pot = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.35, 0.8, 12), woodMat);
-      pot.position.set(rw * 0.32, 0.4, rd * 0.3);
-      group.add(pot);
-      const leaves = new THREE.Mesh(
-        new THREE.SphereGeometry(0.75, 12, 12),
-        new THREE.MeshStandardMaterial({ color: 0x22c55e, roughness: 0.7 })
-      );
-      leaves.position.set(rw * 0.32, 1.35, rd * 0.3);
-      leaves.castShadow = true;
-      group.add(leaves);
-    }
-
-    this.roomGroup.add(group);
-  }
-
   buildRoom() {
     if (!this.scene) return;
     if (this.roomGroup) disposeObject(this.roomGroup);
@@ -651,38 +527,52 @@ export class Floorplan3dComponent implements AfterViewInit, OnDestroy {
     const w = this.roomWidthFt;
     const l = this.roomLengthFt;
     const h = this.viewMode === 'ORBIT' && this.dollhouseCutaway ? Math.min(this.ceilingHeightFt, 5.4) : this.ceilingHeightFt;
+    const isNight = this.themeKey === 'NIGHT';
 
-    // Exterior lawn/plinth base
-    const plinth = new THREE.Mesh(
-      new THREE.BoxGeometry(w + 4, 0.4, l + 4),
-      new THREE.MeshStandardMaterial({ color: 0x4ade80, roughness: 0.95 })
-    );
-    plinth.position.y = -0.22;
-    plinth.receiveShadow = true;
-    this.roomGroup.add(plinth);
+    addExteriorSite(w, l, theme.lawn, this.roomGroup);
 
-    // Main floor slab
+    // Main wood-plank floor slab
+    const mainFloorTex = createPlankFloorTexture(theme.floor, Math.max(3, Math.round(w / 5)), Math.max(3, Math.round(l / 5)));
     const floor = new THREE.Mesh(
       new THREE.PlaneGeometry(w, l),
-      new THREE.MeshStandardMaterial({ color: theme.floor, roughness: 0.65 })
+      new THREE.MeshStandardMaterial({ map: mainFloorTex, roughness: 0.62 })
     );
     floor.rotation.x = -Math.PI / 2;
     floor.receiveShadow = true;
     this.roomGroup.add(floor);
 
-    // Colorful room zones + auto-furniture
+    // Colorful textured room zones + detailed furniture + floating room labels
     for (const room of this.rooms) {
       const palette = theme.rooms[room.kind];
+      const rw = room.width * w * 0.96;
+      const rd = room.depth * l * 0.96;
+      const rx = (room.x + room.width / 2 - 0.5) * w;
+      const rz = (room.z + room.depth / 2 - 0.5) * l;
+
+      const isTiled = room.kind === 'kitchen' || room.kind === 'bath';
+      const roomTex = isTiled
+        ? createTileFloorTexture(palette.floor, Math.max(2, Math.round(rw / 3)), Math.max(2, Math.round(rd / 3)))
+        : createPlankFloorTexture(palette.floor, Math.max(2, Math.round(rw / 4)), Math.max(2, Math.round(rd / 4)));
+
       const zoneMesh = new THREE.Mesh(
-        new THREE.PlaneGeometry(room.width * w * 0.96, room.depth * l * 0.96),
-        new THREE.MeshStandardMaterial({ color: palette.floor, roughness: 0.75 })
+        new THREE.PlaneGeometry(rw, rd),
+        new THREE.MeshStandardMaterial({ map: roomTex, roughness: isTiled ? 0.38 : 0.68 })
       );
       zoneMesh.rotation.x = -Math.PI / 2;
-      zoneMesh.position.set((room.x + room.width / 2 - 0.5) * w, 0.01, (room.z + room.depth / 2 - 0.5) * l);
+      zoneMesh.position.set(rx, 0.012, rz);
       zoneMesh.receiveShadow = true;
       this.roomGroup.add(zoneMesh);
 
-      if (this.autoFurnish) this.addRoomFurniture(room, w, l, palette);
+      if (this.autoFurnish) {
+        addDetailedRoomFurniture(room, w, l, palette, isNight, this.roomGroup);
+      }
+
+      if (this.showLabels && this.viewMode !== 'WALKTHROUGH' && rw > 3.5 && rd > 3.5) {
+        const dims = `${Math.round(room.width * w)}' × ${Math.round(room.depth * l)}'`;
+        const labelSprite = createRoomLabelSprite(room.label, dims, palette.hex);
+        labelSprite.position.set(rx, h + 1.25, rz);
+        this.roomGroup.add(labelSprite);
+      }
     }
 
     // Blueprint underlay
@@ -694,16 +584,19 @@ export class Floorplan3dComponent implements AfterViewInit, OnDestroy {
         new THREE.MeshBasicMaterial({ map: tex, transparent: true, opacity: this.floorPlanOpacity, depthWrite: false })
       );
       underlay.rotation.x = -Math.PI / 2;
-      underlay.position.y = 0.02;
+      underlay.position.y = 0.022;
       this.roomGroup.add(underlay);
     }
 
-    // Extruded colorful walls + trim
-    const wallMat = new THREE.MeshStandardMaterial({ color: parseInt(this.wallColor.replace('#', '0x'), 16), roughness: 0.72 });
-    const capMat = new THREE.MeshStandardMaterial({ color: theme.trim, roughness: 0.45 });
+    // Extruded walls with baseboards, top trim, and real window cutouts
+    const wallMat = new THREE.MeshStandardMaterial({ color: parseInt(this.wallColor.replace('#', '0x'), 16), roughness: 0.7 });
+    const capMat = new THREE.MeshStandardMaterial({ color: theme.trim, roughness: 0.42 });
+    const baseMat = new THREE.MeshStandardMaterial({ color: theme.baseboard, roughness: 0.55 });
     const minDim = Math.min(w, l);
 
-    for (const wall of this.walls) {
+    const wallSegments = this.showOpenings ? splitWallsAroundWindows(this.walls, this.openings) : this.walls;
+
+    for (const wall of wallSegments) {
       const wx1 = (wall.x1 - 0.5) * w;
       const wz1 = (wall.z1 - 0.5) * l;
       const wx2 = (wall.x2 - 0.5) * w;
@@ -722,6 +615,11 @@ export class Floorplan3dComponent implements AfterViewInit, OnDestroy {
       box.receiveShadow = true;
       this.roomGroup.add(box);
 
+      const baseboard = new THREE.Mesh(new THREE.BoxGeometry(len, 0.24, thick + 0.06), baseMat);
+      baseboard.position.set(cx, 0.12, cz);
+      baseboard.rotation.y = angle;
+      this.roomGroup.add(baseboard);
+
       const cap = new THREE.Mesh(new THREE.BoxGeometry(len, 0.14, thick + 0.08), capMat);
       cap.position.set(cx, h + 0.07, cz);
       cap.rotation.y = angle;
@@ -730,92 +628,14 @@ export class Floorplan3dComponent implements AfterViewInit, OnDestroy {
 
     // 3D Doors & Windows
     if (this.showOpenings) {
-      for (const op of this.openings) this.addOpening3D(op, w, l, h, wallMat);
+      const showSwing = this.viewMode !== 'WALKTHROUGH';
+      for (const op of this.openings) {
+        const opGroup = buildOpening3D(op, w, l, h, wallMat, capMat, baseMat, showSwing);
+        if (opGroup) this.roomGroup.add(opGroup);
+      }
     }
 
     this.scene.add(this.roomGroup);
-  }
-
-  private addOpening3D(op: FloorPlanOpening, w: number, l: number, h: number, wallMat: any) {
-    const ox1 = (op.x1 - 0.5) * w;
-    const oz1 = (op.z1 - 0.5) * l;
-    const ox2 = (op.x2 - 0.5) * w;
-    const oz2 = (op.z2 - 0.5) * l;
-    const len = Math.hypot(ox2 - ox1, oz2 - oz1);
-    if (len < 0.8) return;
-
-    const minDim = Math.min(w, l);
-    const thick = Math.max(0.32, op.thickness * minDim);
-    const angle = -Math.atan2(oz2 - oz1, ox2 - ox1);
-    const group = new THREE.Group();
-    group.position.set((ox1 + ox2) / 2, 0, (oz1 + oz2) / 2);
-    group.rotation.y = angle;
-
-    const woodFrame = new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.5 });
-
-    if (op.kind === 'door') {
-      const doorH = Math.min(h * 0.82, 6.8);
-      // Side jambs
-      const jambGeo = new THREE.BoxGeometry(0.18, doorH, thick + 0.08);
-      const leftJamb = new THREE.Mesh(jambGeo, woodFrame);
-      leftJamb.position.set(-len / 2 + 0.09, doorH / 2, 0);
-      const rightJamb = leftJamb.clone();
-      rightJamb.position.x = len / 2 - 0.09;
-      group.add(leftJamb, rightJamb);
-
-      // Wall lintel above door
-      if (h > doorH + 0.2) {
-        const lintel = new THREE.Mesh(new THREE.BoxGeometry(len, h - doorH, thick), wallMat);
-        lintel.position.set(0, doorH + (h - doorH) / 2, 0);
-        group.add(lintel);
-      }
-
-      // Open door leaf angled at 35 deg with brass knob
-      const leafGroup = new THREE.Group();
-      leafGroup.position.set(-len / 2 + 0.14, 0, 0);
-      leafGroup.rotation.y = 0.62;
-      const leafW = Math.max(1.2, len - 0.28);
-      const leaf = new THREE.Mesh(
-        new THREE.BoxGeometry(leafW, doorH - 0.1, 0.14),
-        new THREE.MeshStandardMaterial({ color: 0xb45309, roughness: 0.45 })
-      );
-      leaf.position.set(leafW / 2, (doorH - 0.1) / 2, 0);
-      leaf.castShadow = true;
-      const knob = new THREE.Mesh(
-        new THREE.SphereGeometry(0.1, 8, 8),
-        new THREE.MeshStandardMaterial({ color: 0xfbbf24, metalness: 0.8, roughness: 0.2 })
-      );
-      knob.position.set(leafW - 0.25, doorH * 0.45, 0.12);
-      leafGroup.add(leaf, knob);
-      group.add(leafGroup);
-    } else {
-      const sillY = Math.min(2.4, h * 0.34);
-      const winH = Math.min(3.4, Math.max(1.4, h - sillY - 0.8));
-      const frameMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.35 });
-      const glassMat = new THREE.MeshStandardMaterial({
-        color: 0x38bdf8,
-        emissive: 0x0284c7,
-        emissiveIntensity: 0.25,
-        transparent: true,
-        opacity: 0.55,
-        roughness: 0.1,
-        metalness: 0.3
-      });
-
-      const glass = new THREE.Mesh(new THREE.BoxGeometry(len - 0.2, winH, thick + 0.14), glassMat);
-      glass.position.set(0, sillY + winH / 2, 0);
-      group.add(glass);
-
-      const sill = new THREE.Mesh(new THREE.BoxGeometry(len + 0.2, 0.16, thick + 0.32), woodFrame);
-      sill.position.set(0, sillY, 0);
-      const topBar = new THREE.Mesh(new THREE.BoxGeometry(len + 0.1, 0.16, thick + 0.22), frameMat);
-      topBar.position.set(0, sillY + winH, 0);
-      const mullion = new THREE.Mesh(new THREE.BoxGeometry(0.12, winH, thick + 0.2), frameMat);
-      mullion.position.set(0, sillY + winH / 2, 0);
-      group.add(sill, topBar, mullion);
-    }
-
-    this.roomGroup.add(group);
   }
 
   private drawMinimap() {
@@ -833,6 +653,12 @@ export class Floorplan3dComponent implements AfterViewInit, OnDestroy {
     for (const room of this.rooms) {
       ctx.fillStyle = theme.rooms[room.kind].hex + '55';
       ctx.fillRect(room.x * mw, room.z * mh, room.width * mw, room.depth * mh);
+      if (room.width * mw > 32 && room.depth * mh > 18) {
+        ctx.fillStyle = 'rgba(248, 250, 252, 0.85)';
+        ctx.font = '600 9px Inter, system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(room.label.split(' ')[0], (room.x + room.width / 2) * mw, (room.z + room.depth / 2) * mh + 3);
+      }
     }
 
     ctx.strokeStyle = '#f8fafc';
