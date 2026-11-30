@@ -82,6 +82,31 @@
         </div>
       </div>
 
+      <div class="fp3d-furniture" *ngIf="floorPlanImage">
+        <div class="fp3d-furniture-head">
+          <span>Add furniture (drag in 3D)</span>
+          <small *ngIf="customFurniture.length">{{ customFurniture.length }} placed</small>
+        </div>
+        <div class="fp3d-furniture-grid">
+          <button type="button" *ngFor="let item of furniturePalette" (click)="addCustomFurniture(item.kind)" title="Add {{ item.name }}">
+            <i class="fa-solid {{ item.icon }}"></i>
+            <span>{{ item.name }}</span>
+          </button>
+        </div>
+
+        <div class="fp3d-selected-bar" *ngIf="selectedFurniture as sel">
+          <div class="sel-title">
+            <strong>{{ sel.name }}</strong>
+            <small>Drag on floor · R to rotate</small>
+          </div>
+          <div class="sel-actions">
+            <input type="color" [value]="sel.color" (input)="updateSelectedFurnitureColor($any($event.target).value)" title="Furniture color">
+            <button type="button" (click)="rotateSelectedFurniture()" title="Rotate 45° (R)"><i class="fa-solid fa-rotate-right"></i></button>
+            <button type="button" class="danger" (click)="deleteSelectedFurniture()" title="Delete (Del)"><i class="fa-solid fa-trash"></i></button>
+          </div>
+        </div>
+      </div>
+
       <div class="fp3d-controls" *ngIf="floorPlanImage">
         <div class="fp3d-stats">
           <span><i class="fa-solid fa-ruler-combined"></i> {{ roomWidthFt }}' × {{ roomLengthFt }}'</span>
