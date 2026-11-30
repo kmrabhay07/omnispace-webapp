@@ -32,7 +32,7 @@ declare const L: any;
             <a *ngIf="auth.currentUser()?.id === p.ownerId" routerLink="/chats" class="btn btn-outline">View inquiries</a>
             <p *ngIf="p.ownerContact">Contact: {{ p.ownerContact }}</p>
             <hr><h2>Plan your space</h2><p>Create a design linked to this listing. Enter the room dimensions yourself; the studio does not reconstruct a property from photos.</p>
-            <a routerLink="/designer" [queryParams]="{propertyId:p.id}" class="btn btn-teal">Open interior studio</a>
+            <a routerLink="/floorplan-3d" class="btn btn-teal">Open 2D to 3D walkthrough</a>
           </aside>
         </div>
       </ng-container>
