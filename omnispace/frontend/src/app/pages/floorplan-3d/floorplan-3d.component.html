@@ -18,6 +18,9 @@
     </div>
 
     <div class="fp3d-actions">
+      <button type="button" class="fp3d-btn" [disabled]="!floorPlanImage" (click)="downloadSnapshot()" title="Download 3D PNG snapshot">
+        <i class="fa-solid fa-camera"></i> Export PNG
+      </button>
       <a routerLink="/designer" class="fp3d-btn">Open 3D Studio</a>
       <button type="button" class="fp3d-btn primary" [disabled]="!floorPlanImage || saving" (click)="saveAndOpenInStudio()">
         <i class="fa-solid fa-wand-magic-sparkles"></i> {{ saving ? 'Saving…' : 'Save & Furnish in Studio' }}
@@ -80,16 +83,23 @@
       </div>
 
       <div class="fp3d-controls" *ngIf="floorPlanImage">
+        <div class="fp3d-stats">
+          <span><i class="fa-solid fa-ruler-combined"></i> {{ roomWidthFt }}' × {{ roomLengthFt }}'</span>
+          <span>{{ totalSqFt }} sq ft</span>
+          <span>{{ rooms.length }} rooms</span>
+        </div>
+
         <div class="fp3d-toggles">
           <label class="fp3d-check"><input type="checkbox" [(ngModel)]="autoFurnish" (ngModelChange)="buildRoom()"> Auto-furnish rooms</label>
           <label class="fp3d-check"><input type="checkbox" [(ngModel)]="showOpenings" (ngModelChange)="buildRoom()"> Doors &amp; windows ({{ openings.length }})</label>
+          <label class="fp3d-check"><input type="checkbox" [(ngModel)]="showLabels" (ngModelChange)="buildRoom()"> Room labels</label>
           <label class="fp3d-check"><input type="checkbox" [(ngModel)]="dollhouseCutaway" (ngModelChange)="buildRoom()"> Dollhouse cutaway</label>
         </div>
 
         <div class="fp3d-room-chips" *ngIf="rooms.length">
-          <span *ngFor="let r of rooms" class="room-chip">
+          <button type="button" *ngFor="let r of rooms" class="room-chip" (click)="focusRoom(r)" title="Click to focus camera on {{ r.label }}">
             <i [style.background]="roomBadgeColor(r.kind)"></i> {{ r.label }}
-          </span>
+          </button>
         </div>
 
         <label>
