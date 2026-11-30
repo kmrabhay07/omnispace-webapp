@@ -22,9 +22,13 @@ import {
   addDetailedRoomFurniture,
   addExteriorSite,
   buildOpening3D,
+  buildStandaloneFurniture3D,
   createPlankFloorTexture,
   createRoomLabelSprite,
   createTileFloorTexture,
+  CustomFurnitureItem,
+  CustomFurnitureKind,
+  FURNITURE_PALETTE,
   HOUSE_THEMES,
   splitWallsAroundWindows
 } from './floorplan-3d-scene.helpers';
@@ -82,6 +86,10 @@ export class Floorplan3dComponent implements AfterViewInit, OnDestroy {
   private renderer: any;
   private controls: any;
   private roomGroup: any;
+  furniturePalette = FURNITURE_PALETTE;
+  customFurniture: CustomFurnitureItem[] = [];
+  selectedFurnitureId: string | null = null;
+
   private hemiLight: any;
   private sunLight: any;
   private animId = 0;
@@ -92,19 +100,81 @@ export class Floorplan3dComponent implements AfterViewInit, OnDestroy {
   private yaw = 0;
   private pitch = -0.05;
   private looking = false;
+  private draggingFurniture = false;
+  private raycaster = new THREE.Raycaster();
+  private floorPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
   private lookPrev = { x: 0, y: 0 };
   private tourTime = 0;
 
+  private getNdc(e: PointerEvent): THREE.Vector2 {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    return new THREE.Vector2(
+      ((e.clientX - rect.left) / rect.width) * 2 - 1,
+      -((e.clientY - rect.top) / rect.height) * 2 + 1
+    );
+  }
+
   private readonly onPointerDown = (e: PointerEvent) => {
-    if (this.viewMode !== 'WALKTHROUGH' || !this.renderer) return;
-    this.autoTour = false;
-    this.looking = true;
-    this.lookPrev = { x: e.clientX, y: e.clientY };
-    this.renderer.domElement.setPointerCapture(e.pointerId);
+    if (!this.renderer || !this.camera) return;
+    if (this.viewMode === 'WALKTHROUGH') {
+      this.autoTour = false;
+      this.looking = true;
+      this.lookPrev = { x: e.clientX, y: e.clientY };
+      this.renderer.domElement.setPointerCapture(e.pointerId);
+      return;
+    }
+
+    if (this.customFurniture.length && this.roomGroup) {
+      this.raycaster.setFromCamera(this.getNdc(e), this.camera);
+      const hits = this.raycaster.intersectObjects(this.roomGroup.children, true);
+      let hitId: string | null = null;
+      for (const hit of hits) {
+        let obj: THREE.Object3D | null = hit.object;
+        while (obj) {
+          if (obj.userData['customFurnitureId']) {
+            hitId = obj.userData['customFurnitureId'];
+            break;
+          }
+          obj = obj.parent;
+        }
+        if (hitId) break;
+      }
+
+      if (hitId) {
+        this.selectedFurnitureId = hitId;
+        this.draggingFurniture = true;
+        if (this.controls) this.controls.enabled = false;
+        this.renderer.domElement.setPointerCapture(e.pointerId);
+        this.buildRoom();
+        this.cdr.markForCheck();
+      } else if (this.selectedFurnitureId) {
+        this.selectedFurnitureId = null;
+        this.buildRoom();
+        this.cdr.markForCheck();
+      }
+    }
   };
 
   private readonly onPointerMove = (e: PointerEvent) => {
-    if (this.viewMode !== 'WALKTHROUGH' || !this.looking || !this.camera) return;
+    if (!this.camera) return;
+    if (this.draggingFurniture && this.selectedFurnitureId) {
+      this.raycaster.setFromCamera(this.getNdc(e), this.camera);
+      const pt = new THREE.Vector3();
+      if (this.raycaster.ray.intersectPlane(this.floorPlane, pt)) {
+        const item = this.customFurniture.find(f => f.id === this.selectedFurnitureId);
+        if (item) {
+          const mx = Math.max(1, this.roomWidthFt / 2 - 0.5);
+          const mz = Math.max(1, this.roomLengthFt / 2 - 0.5);
+          item.x = Math.max(-mx, Math.min(mx, Math.round(pt.x * 4) / 4));
+          item.z = Math.max(-mz, Math.min(mz, Math.round(pt.z * 4) / 4));
+          const mesh = this.roomGroup?.children.find((c: THREE.Object3D) => c.userData['customFurnitureId'] === item.id);
+          mesh?.position.set(item.x, 0, item.z);
+        }
+      }
+      return;
+    }
+
+    if (this.viewMode !== 'WALKTHROUGH' || !this.looking) return;
     const dx = e.clientX - this.lookPrev.x;
     const dy = e.clientY - this.lookPrev.y;
     this.lookPrev = { x: e.clientX, y: e.clientY };
@@ -116,6 +186,10 @@ export class Floorplan3dComponent implements AfterViewInit, OnDestroy {
 
   private readonly onPointerUp = () => {
     this.looking = false;
+    if (this.draggingFurniture) {
+      this.draggingFurniture = false;
+      if (this.controls && this.viewMode !== 'WALKTHROUGH') this.controls.enabled = true;
+    }
   };
 
   ngAfterViewInit() {
@@ -159,6 +233,14 @@ export class Floorplan3dComponent implements AfterViewInit, OnDestroy {
       e.preventDefault();
       this.autoTour = false;
       this.walkKeys.add(key);
+    } else if (this.viewMode !== 'WALKTHROUGH' && this.selectedFurnitureId) {
+      if (key === 'r') {
+        e.preventDefault();
+        this.rotateSelectedFurniture();
+      } else if (key === 'delete' || key === 'backspace') {
+        e.preventDefault();
+        this.deleteSelectedFurniture();
+      }
     }
   }
 
@@ -356,6 +438,52 @@ export class Floorplan3dComponent implements AfterViewInit, OnDestroy {
     return HOUSE_THEMES[this.themeKey].rooms[kind].hex;
   }
 
+  get selectedFurniture(): CustomFurnitureItem | undefined {
+    return this.customFurniture.find(f => f.id === this.selectedFurnitureId);
+  }
+
+  addCustomFurniture(kind: CustomFurnitureKind) {
+    const spec = this.furniturePalette.find(p => p.kind === kind);
+    if (!spec) return;
+    const offset = (this.customFurniture.length % 5 - 2) * 1.4;
+    const item: CustomFurnitureItem = {
+      id: `cf-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      kind,
+      name: spec.name,
+      x: offset,
+      z: offset * 0.6,
+      rotation: 0,
+      color: spec.defaultColor,
+      widthFt: spec.widthFt,
+      depthFt: spec.depthFt
+    };
+    this.customFurniture.push(item);
+    this.selectedFurnitureId = item.id;
+    this.buildRoom();
+    this.status = `Added ${spec.name}. Drag on floor to move, press R to rotate.`;
+  }
+
+  rotateSelectedFurniture() {
+    const item = this.selectedFurniture;
+    if (!item) return;
+    item.rotation = (item.rotation + Math.PI / 4) % (Math.PI * 2);
+    this.buildRoom();
+  }
+
+  deleteSelectedFurniture() {
+    if (!this.selectedFurnitureId) return;
+    this.customFurniture = this.customFurniture.filter(f => f.id !== this.selectedFurnitureId);
+    this.selectedFurnitureId = null;
+    this.buildRoom();
+  }
+
+  updateSelectedFurnitureColor(color: string) {
+    const item = this.selectedFurniture;
+    if (!item) return;
+    item.color = color;
+    this.buildRoom();
+  }
+
   saveAndOpenInStudio() {
     if (!this.floorPlanImage) return;
     if (!this.auth.currentUser()) {
@@ -392,6 +520,23 @@ export class Floorplan3dComponent implements AfterViewInit, OnDestroy {
           };
         })
       : [];
+
+    for (const cf of this.customFurniture) {
+      const spec = this.furniturePalette.find(p => p.kind === cf.kind);
+      placedFurniture.push({
+        instanceId: cf.id,
+        furnitureId: spec?.studioId || 'decor-1',
+        name: cf.name,
+        category: spec?.category || 'Decor',
+        x: (cf.x / this.roomWidthFt + 0.5) * 100,
+        y: (cf.z / this.roomLengthFt + 0.5) * 100,
+        width: cf.widthFt,
+        height: cf.depthFt,
+        rotation: Math.round((cf.rotation * 180) / Math.PI),
+        color: cf.color,
+        viewMode: 'TOP_DOWN'
+      });
+    }
 
     this.designService.saveDesign({
       name: this.projectName.trim() || 'Colorful 3D House',
@@ -633,6 +778,12 @@ export class Floorplan3dComponent implements AfterViewInit, OnDestroy {
         const opGroup = buildOpening3D(op, w, l, h, wallMat, capMat, baseMat, showSwing);
         if (opGroup) this.roomGroup.add(opGroup);
       }
+    }
+
+    // User-placed interactive furniture (Sofa, TV, Bed, etc.)
+    for (const item of this.customFurniture) {
+      const isSelected = this.viewMode !== 'WALKTHROUGH' && item.id === this.selectedFurnitureId;
+      this.roomGroup.add(buildStandaloneFurniture3D(item, isSelected, isNight));
     }
 
     this.scene.add(this.roomGroup);

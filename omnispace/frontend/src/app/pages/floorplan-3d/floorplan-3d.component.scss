@@ -229,6 +229,99 @@
   display: inline-block;
 }
 
+.fp3d-furniture {
+  display: grid;
+  gap: 8px;
+  padding: 11px;
+  background: #1e293b;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.fp3d-furniture-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  span { font-size: 11px; color: #cbd5e1; font-weight: 600; }
+  small { font-size: 10px; color: #f472b6; font-weight: 700; }
+}
+
+.fp3d-furniture-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+
+  button {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    padding: 8px 4px;
+    border-radius: 8px;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    background: rgba(15, 23, 42, 0.7);
+    color: #e2e8f0;
+    font-size: 10px;
+    font-weight: 600;
+    cursor: pointer;
+
+    i { font-size: 13px; color: #38bdf8; }
+
+    &:hover {
+      border-color: #f472b6;
+      background: rgba(236, 72, 153, 0.16);
+      color: #fff;
+      i { color: #f472b6; }
+    }
+  }
+}
+
+.fp3d-selected-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(236, 72, 153, 0.14);
+  border: 1px solid rgba(244, 114, 182, 0.45);
+
+  .sel-title {
+    display: grid;
+    strong { font-size: 11px; color: #fff; }
+    small { font-size: 9px; color: #fbcfe8; }
+  }
+
+  .sel-actions {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+
+    input[type="color"] {
+      width: 26px;
+      height: 26px;
+      border: 0;
+      padding: 0;
+      background: transparent;
+      cursor: pointer;
+    }
+
+    button {
+      width: 26px;
+      height: 26px;
+      border-radius: 6px;
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      background: rgba(15, 23, 42, 0.75);
+      color: #fff;
+      cursor: pointer;
+      font-size: 11px;
+
+      &.danger:hover { background: #dc2626; border-color: transparent; }
+      &:hover:not(.danger) { background: #8b5cf6; border-color: transparent; }
+    }
+  }
+}
+
 .fp3d-controls {
   display: grid;
   gap: 10px;

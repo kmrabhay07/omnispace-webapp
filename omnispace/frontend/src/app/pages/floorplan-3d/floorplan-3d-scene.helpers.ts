@@ -480,7 +480,7 @@ export function addDetailedRoomFurniture(
     group.add(book);
 
     // TV console on opposite side
-    if (rd > 6.5) {
+    if (rd > 4.2) {
       const consoleBox = new THREE.Mesh(new THREE.BoxGeometry(Math.min(4.2, rw * 0.45), 1.0, 0.9), woodMat);
       consoleBox.position.set(0, 0.5, rd * 0.34);
       consoleBox.castShadow = true;
@@ -670,4 +670,226 @@ export function addExteriorSite(w: number, l: number, lawnColor: number, parent:
     crown.castShadow = true;
     parent.add(trunk, crown);
   }
+}
+
+export type CustomFurnitureKind =
+  | 'sofa'
+  | 'tv'
+  | 'bed'
+  | 'dining'
+  | 'desk'
+  | 'wardrobe'
+  | 'coffee'
+  | 'lamp'
+  | 'plant';
+
+export interface CustomFurnitureItem {
+  id: string;
+  kind: CustomFurnitureKind;
+  name: string;
+  x: number;
+  z: number;
+  rotation: number;
+  color: string;
+  widthFt: number;
+  depthFt: number;
+}
+
+export const FURNITURE_PALETTE: {
+  kind: CustomFurnitureKind;
+  name: string;
+  icon: string;
+  defaultColor: string;
+  widthFt: number;
+  depthFt: number;
+  studioId: string;
+  category: string;
+}[] = [
+  { kind: 'sofa', name: 'Sofa', icon: 'fa-couch', defaultColor: '#f97316', widthFt: 6.0, depthFt: 2.4, studioId: 'sofa-1', category: 'Living Room' },
+  { kind: 'tv', name: 'TV & Unit', icon: 'fa-tv', defaultColor: '#1e293b', widthFt: 4.5, depthFt: 1.2, studioId: 'decor-1', category: 'Living Room' },
+  { kind: 'bed', name: 'Queen Bed', icon: 'fa-bed', defaultColor: '#8b5cf6', widthFt: 5.2, depthFt: 6.2, studioId: 'bed-1', category: 'Bedroom' },
+  { kind: 'dining', name: 'Dining Set', icon: 'fa-utensils', defaultColor: '#10b981', widthFt: 4.2, depthFt: 3.2, studioId: 'table-1', category: 'Kitchen' },
+  { kind: 'desk', name: 'Study Desk', icon: 'fa-laptop', defaultColor: '#3b82f6', widthFt: 4.4, depthFt: 2.2, studioId: 'desk-1', category: 'Office' },
+  { kind: 'wardrobe', name: 'Wardrobe', icon: 'fa-door-closed', defaultColor: '#b45309', widthFt: 4.0, depthFt: 1.8, studioId: 'decor-1', category: 'Bedroom' },
+  { kind: 'coffee', name: 'Coffee Table', icon: 'fa-mug-hot', defaultColor: '#d97706', widthFt: 3.0, depthFt: 1.8, studioId: 'table-1', category: 'Living Room' },
+  { kind: 'lamp', name: 'Floor Lamp', icon: 'fa-lightbulb', defaultColor: '#f59e0b', widthFt: 1.4, depthFt: 1.4, studioId: 'decor-1', category: 'Lighting' },
+  { kind: 'plant', name: 'Plant', icon: 'fa-seedling', defaultColor: '#16a34a', widthFt: 1.4, depthFt: 1.4, studioId: 'decor-1', category: 'Decor' }
+];
+
+export function buildStandaloneFurniture3D(
+  item: CustomFurnitureItem,
+  selected: boolean,
+  isNight: boolean
+): THREE.Group {
+  const group = new THREE.Group();
+  group.position.set(item.x, 0, item.z);
+  group.rotation.y = item.rotation;
+  group.userData['customFurnitureId'] = item.id;
+
+  const accentHex = parseInt(item.color.replace('#', '0x'), 16);
+  const accentMat = new THREE.MeshStandardMaterial({ color: accentHex, roughness: 0.58 });
+  const woodMat = new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.55 });
+  const lightWoodMat = new THREE.MeshStandardMaterial({ color: 0xb45309, roughness: 0.5 });
+  const whiteMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.42 });
+  const metalMat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.65, roughness: 0.3 });
+  const creamMat = new THREE.MeshStandardMaterial({ color: 0xfef3c7, roughness: 0.72 });
+
+  if (item.kind === 'sofa') {
+    const seat = new THREE.Mesh(new THREE.BoxGeometry(5.8, 0.85, 2.2), accentMat);
+    seat.position.set(0, 0.55, 0);
+    seat.castShadow = true;
+    const back = new THREE.Mesh(new THREE.BoxGeometry(5.8, 1.35, 0.45), accentMat);
+    back.position.set(0, 1.25, -0.88);
+    back.castShadow = true;
+    const armGeo = new THREE.BoxGeometry(0.42, 1.15, 2.2);
+    const armL = new THREE.Mesh(armGeo, accentMat);
+    armL.position.set(-2.69, 0.95, 0);
+    const armR = armL.clone();
+    armR.position.x = 2.69;
+    const pilGeo = new THREE.BoxGeometry(0.75, 0.65, 0.35);
+    const pilL = new THREE.Mesh(pilGeo, creamMat);
+    pilL.position.set(-1.85, 1.25, -0.48);
+    pilL.rotation.z = 0.14;
+    const pilR = pilL.clone();
+    pilR.position.x = 1.85;
+    pilR.rotation.z = -0.14;
+    group.add(seat, back, armL, armR, pilL, pilR);
+  } else if (item.kind === 'tv') {
+    const consoleBox = new THREE.Mesh(new THREE.BoxGeometry(4.4, 1.05, 1.05), woodMat);
+    consoleBox.position.set(0, 0.525, 0);
+    consoleBox.castShadow = true;
+    const drawerTrim = new THREE.Mesh(new THREE.BoxGeometry(4.1, 0.7, 0.08), lightWoodMat);
+    drawerTrim.position.set(0, 0.52, 0.53);
+    const stand = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.35, 0.35), metalMat);
+    stand.position.set(0, 1.22, 0);
+    const bezel = new THREE.Mesh(new THREE.BoxGeometry(3.4, 1.95, 0.12), metalMat);
+    bezel.position.set(0, 2.35, 0);
+    bezel.castShadow = true;
+    const screen = new THREE.Mesh(
+      new THREE.BoxGeometry(3.2, 1.75, 0.14),
+      new THREE.MeshStandardMaterial({ color: 0x0f172a, emissive: 0x38bdf8, emissiveIntensity: 0.35 })
+    );
+    screen.position.set(0, 2.35, 0.02);
+    group.add(consoleBox, drawerTrim, stand, bezel, screen);
+  } else if (item.kind === 'bed') {
+    const frame = new THREE.Mesh(new THREE.BoxGeometry(5.0, 0.6, 6.0), woodMat);
+    frame.position.set(0, 0.35, 0);
+    frame.castShadow = true;
+    const headboard = new THREE.Mesh(new THREE.BoxGeometry(5.2, 2.35, 0.28), woodMat);
+    headboard.position.set(0, 1.18, -2.86);
+    headboard.castShadow = true;
+    const mattress = new THREE.Mesh(new THREE.BoxGeometry(4.75, 0.5, 5.7), whiteMat);
+    mattress.position.set(0, 0.85, 0.05);
+    const duvet = new THREE.Mesh(new THREE.BoxGeometry(4.82, 0.44, 3.7), accentMat);
+    duvet.position.set(0, 0.94, 0.95);
+    duvet.castShadow = true;
+    const pilGeo = new THREE.BoxGeometry(1.8, 0.28, 0.9);
+    const pilL = new THREE.Mesh(pilGeo, whiteMat);
+    pilL.position.set(-1.15, 1.18, -1.65);
+    const pilR = pilL.clone();
+    pilR.position.x = 1.15;
+    group.add(frame, headboard, mattress, duvet, pilL, pilR);
+  } else if (item.kind === 'dining') {
+    const top = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.14, 2.4), lightWoodMat);
+    top.position.set(0, 2.1, 0);
+    top.castShadow = true;
+    const ped = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.5, 2.05, 10), metalMat);
+    ped.position.set(0, 1.02, 0);
+    group.add(top, ped);
+    for (const [cxOff, czOff] of [[-1.1, -1.55], [1.1, -1.55], [-1.1, 1.55], [1.1, 1.55]]) {
+      const seat = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.12, 0.85), accentMat);
+      seat.position.set(cxOff, 1.2, czOff);
+      const back = new THREE.Mesh(new THREE.BoxGeometry(0.85, 1.05, 0.1), accentMat);
+      back.position.set(cxOff, 1.75, czOff + (czOff > 0 ? 0.38 : -0.38));
+      group.add(seat, back);
+    }
+  } else if (item.kind === 'desk') {
+    const deskTop = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.14, 2.0), lightWoodMat);
+    deskTop.position.set(0, 2.15, -0.2);
+    deskTop.castShadow = true;
+    group.add(deskTop);
+    for (const sx of [-1.95, 1.95]) {
+      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.12, 2.1, 1.8), metalMat);
+      leg.position.set(sx, 1.05, -0.2);
+      group.add(leg);
+    }
+    const monitor = new THREE.Mesh(
+      new THREE.BoxGeometry(1.9, 1.1, 0.1),
+      new THREE.MeshStandardMaterial({ color: 0x0f172a, emissive: 0x38bdf8, emissiveIntensity: 0.32 })
+    );
+    monitor.position.set(0, 2.95, -0.65);
+    const chairSeat = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.15, 1.1), accentMat);
+    chairSeat.position.set(0, 1.25, 0.95);
+    const chairBack = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.2, 0.15), accentMat);
+    chairBack.position.set(0, 1.9, 1.43);
+    group.add(monitor, chairSeat, chairBack);
+  } else if (item.kind === 'wardrobe') {
+    const body = new THREE.Mesh(new THREE.BoxGeometry(3.8, 5.2, 1.7), accentMat);
+    body.position.set(0, 2.6, 0);
+    body.castShadow = true;
+    const seam = new THREE.Mesh(new THREE.BoxGeometry(0.06, 4.9, 0.08), woodMat);
+    seam.position.set(0, 2.6, 0.86);
+    const handleL = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.7, 0.12), metalMat);
+    handleL.position.set(-0.22, 2.6, 0.88);
+    const handleR = handleL.clone();
+    handleR.position.x = 0.22;
+    group.add(body, seam, handleL, handleR);
+  } else if (item.kind === 'coffee') {
+    const top = new THREE.Mesh(new THREE.BoxGeometry(2.9, 0.14, 1.6), accentMat);
+    top.position.set(0, 0.95, 0);
+    top.castShadow = true;
+    group.add(top);
+    const legGeo = new THREE.CylinderGeometry(0.06, 0.05, 0.9, 8);
+    for (const [lx, lz] of [[-1.2, -0.58], [1.2, -0.58], [-1.2, 0.58], [1.2, 0.58]]) {
+      const leg = new THREE.Mesh(legGeo, metalMat);
+      leg.position.set(lx, 0.45, lz);
+      group.add(leg);
+    }
+    const book = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.09, 0.48), whiteMat);
+    book.position.set(-0.35, 1.07, 0);
+    book.rotation.y = 0.22;
+    group.add(book);
+  } else if (item.kind === 'lamp') {
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.48, 0.1, 14), metalMat);
+    base.position.set(0, 0.05, 0);
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 4.3, 10), metalMat);
+    pole.position.set(0, 2.15, 0);
+    const shade = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.45, 0.72, 0.95, 14),
+      new THREE.MeshStandardMaterial({ color: accentHex, emissive: accentHex, emissiveIntensity: isNight ? 0.9 : 0.35 })
+    );
+    shade.position.set(0, 4.45, 0);
+    group.add(base, pole, shade);
+    if (isNight) {
+      const pt = new THREE.PointLight(accentHex, 1.2, 14);
+      pt.position.set(0, 4.1, 0);
+      group.add(pt);
+    }
+  } else {
+    const pot = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.45, 0.32, 0.8, 12),
+      new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.7 })
+    );
+    pot.position.set(0, 0.4, 0);
+    const leaves = new THREE.Mesh(
+      new THREE.DodecahedronGeometry(0.76, 1),
+      new THREE.MeshStandardMaterial({ color: accentHex, roughness: 0.65 })
+    );
+    leaves.position.set(0, 1.35, 0);
+    leaves.castShadow = true;
+    group.add(pot, leaves);
+  }
+
+  if (selected) {
+    const ringRadius = Math.max(item.widthFt, item.depthFt) * 0.56;
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(ringRadius, ringRadius + 0.18, 32),
+      new THREE.MeshBasicMaterial({ color: 0xf472b6, side: THREE.DoubleSide })
+    );
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = 0.05;
+    group.add(ring);
+  }
+
+  return group;
 }
