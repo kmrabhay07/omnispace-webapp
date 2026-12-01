@@ -32,13 +32,14 @@ import {
   HOUSE_THEMES,
   splitWallsAroundWindows
 } from './floorplan-3d-scene.helpers';
+import { CadConvertPayload, CadEditorComponent } from './cad-editor.component';
 
 type HouseThemeKey = keyof typeof HOUSE_THEMES;
 
 @Component({
   selector: 'app-floorplan-3d',
   standalone: true,
-  imports: [CommonModule, FormsModule],
+  imports: [CommonModule, FormsModule, CadEditorComponent],
   templateUrl: './floorplan-3d.component.html',
   styleUrl: './floorplan-3d.component.scss'
 })
@@ -74,7 +75,7 @@ export class Floorplan3dComponent implements AfterViewInit, OnDestroy {
   showOpenings = true;
   showLabels = true;
   dollhouseCutaway = true;
-  viewMode: 'WALKTHROUGH' | 'ORBIT' | 'TOP' = 'ORBIT';
+  viewMode: 'CAD' | 'WALKTHROUGH' | 'ORBIT' | 'TOP' = 'ORBIT';
   autoTour = false;
   dragOver = false;
   saving = false;
@@ -233,7 +234,7 @@ export class Floorplan3dComponent implements AfterViewInit, OnDestroy {
       e.preventDefault();
       this.autoTour = false;
       this.walkKeys.add(key);
-    } else if (this.viewMode !== 'WALKTHROUGH' && this.selectedFurnitureId) {
+    } else if ((this.viewMode === 'ORBIT' || this.viewMode === 'TOP') && this.selectedFurnitureId) {
       if (key === 'r') {
         e.preventDefault();
         this.rotateSelectedFurniture();
@@ -384,10 +385,11 @@ export class Floorplan3dComponent implements AfterViewInit, OnDestroy {
     this.drawMinimap();
   }
 
-  setViewMode(mode: 'WALKTHROUGH' | 'ORBIT' | 'TOP') {
+  setViewMode(mode: 'CAD' | 'WALKTHROUGH' | 'ORBIT' | 'TOP') {
     this.viewMode = mode;
     this.walkKeys.clear();
     if (mode !== 'WALKTHROUGH') this.autoTour = false;
+    if (mode === 'CAD') return;
     this.buildRoom();
     if (!this.camera || !this.controls) return;
 
@@ -414,6 +416,18 @@ export class Floorplan3dComponent implements AfterViewInit, OnDestroy {
       this.controls.update();
     }
     this.drawMinimap();
+  }
+
+  onCadConvert(payload: CadConvertPayload) {
+    this.walls = payload.walls;
+    this.openings = payload.openings;
+    this.rooms = payload.rooms;
+    this.floorPlanImage = payload.blueprintDataUrl;
+    this.roomWidthFt = payload.widthFt;
+    this.roomLengthFt = payload.lengthFt;
+    this.setViewMode('ORBIT');
+    this.status = `Converted 2D CAD design to 3D (${this.walls.length} walls, ${this.openings.length} openings, ${this.rooms.length} rooms).`;
+    this.cdr.markForCheck();
   }
 
   walkStep(forward: number, strafe: number) {
