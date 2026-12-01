@@ -6,6 +6,9 @@
     </div>
 
     <div class="fp3d-views">
+      <button type="button" [class.active]="viewMode === 'CAD'" (click)="setViewMode('CAD')">
+        <i class="fa-solid fa-drafting-compass"></i> 2D CAD Draw
+      </button>
       <button type="button" [class.active]="viewMode === 'ORBIT'" (click)="setViewMode('ORBIT')">
         <i class="fa-solid fa-cube"></i> 3D Dollhouse
       </button>
@@ -148,9 +151,18 @@
     </aside>
 
     <main class="fp3d-viewport-wrap">
-      <div class="fp3d-canvas" #viewportRef></div>
+      <app-cad-editor
+        *ngIf="viewMode === 'CAD'"
+        [widthFt]="roomWidthFt"
+        [lengthFt]="roomLengthFt"
+        [initialWalls]="walls"
+        [initialOpenings]="openings"
+        (convertTo3d)="onCadConvert($event)"
+      ></app-cad-editor>
 
-      <div class="fp3d-minimap" *ngIf="floorPlanImage">
+      <div class="fp3d-canvas" #viewportRef [hidden]="viewMode === 'CAD'"></div>
+
+      <div class="fp3d-minimap" *ngIf="floorPlanImage && viewMode !== 'CAD'">
         <span>LIVE 2D PLAN</span>
         <canvas #minimapCanvas width="180" height="135"></canvas>
       </div>
