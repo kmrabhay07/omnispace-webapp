@@ -39,11 +39,11 @@
       </div>
 
       <div class="fp3d-samples">
-        <span>Try sample plans:</span>
+        <span>Inbuilt house plans:</span>
         <div>
-          <button type="button" (click)="loadSample('APARTMENT')">2BHK Home</button>
-          <button type="button" (click)="loadSample('VILLA')">Villa</button>
-          <button type="button" (click)="loadSample('STUDIO')">Studio Loft</button>
+          <button type="button" *ngFor="let preset of inbuiltPresets" (click)="loadSample(preset.key)">
+            {{ preset.shortLabel }}
+          </button>
         </div>
       </div>
 

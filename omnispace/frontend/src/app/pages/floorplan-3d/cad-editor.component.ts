@@ -230,9 +230,11 @@ export class CadEditorComponent implements AfterViewInit, OnChanges {
   }
 
   ngOnChanges(changes: SimpleChanges) {
-    if ((changes['initialWalls'] || changes['initialOpenings']) && !this.walls.length) {
+    if (changes['initialWalls'] || changes['initialOpenings']) {
       this.syncFromInputs();
-      this.draw();
+      this.history = [];
+      this.activeStart = null;
+      this.resizeCanvas();
     }
   }
 
