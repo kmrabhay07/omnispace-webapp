@@ -254,7 +254,7 @@ export function detectRoomZones(
   };
 
   return rawBoxes.slice(0, 10).map((b, i) => {
-    const kind = i === 0 ? 'living' : b.count / totalCells < 0.045 ? 'bath' : kinds[i % kinds.length];
+    const kind = i === 0 ? 'living' : b.count / totalCells < 0.075 ? 'bath' : kinds[i % kinds.length];
     return {
       id: i + 1,
       label: labels[kind],

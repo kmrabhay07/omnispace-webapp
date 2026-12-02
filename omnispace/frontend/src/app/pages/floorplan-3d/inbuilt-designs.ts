@@ -221,7 +221,7 @@ const RAW_DESIGNS: Record<InbuiltPresetKey, InbuiltDesign> = {
       { id: 3, label: 'Master Bedroom', x: 0.48, z: 0.04, width: 0.48, depth: 0.34, areaRatio: 0.16, kind: 'bedroom' },
       { id: 4, label: 'Bedroom 2', x: 0.48, z: 0.38, width: 0.26, depth: 0.30, areaRatio: 0.08, kind: 'bedroom' },
       { id: 5, label: 'Bathroom', x: 0.74, z: 0.38, width: 0.22, depth: 0.30, areaRatio: 0.07, kind: 'bath' },
-      { id: 6, label: 'Bedroom 3', x: 0.48, z: 0.68, width: 0.48, depth: 0.28, areaRatio: 0.13, kind: 'study' }
+      { id: 6, label: 'Bedroom 3', x: 0.48, z: 0.68, width: 0.48, depth: 0.28, areaRatio: 0.13, kind: 'bedroom' }
     ]
   }
 };

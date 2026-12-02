@@ -420,14 +420,16 @@ export function addDetailedRoomFurniture(
   const group = new THREE.Group();
   group.position.set(cx, 0, cz);
 
-  // Woven area rug with subtle border
-  const rug = new THREE.Mesh(
-    new THREE.BoxGeometry(rw * 0.62, 0.04, rd * 0.62),
-    new THREE.MeshStandardMaterial({ color: palette.accent, roughness: 0.92 })
-  );
-  rug.position.y = 0.025;
-  rug.receiveShadow = true;
-  group.add(rug);
+  // Woven area rug (skip giant rug in bathrooms)
+  if (room.kind !== 'bath') {
+    const rug = new THREE.Mesh(
+      new THREE.BoxGeometry(rw * 0.62, 0.04, rd * 0.62),
+      new THREE.MeshStandardMaterial({ color: palette.accent, roughness: 0.92 })
+    );
+    rug.position.y = 0.025;
+    rug.receiveShadow = true;
+    group.add(rug);
+  }
 
   const woodMat = new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.55 });
   const lightWoodMat = new THREE.MeshStandardMaterial({ color: 0xb45309, roughness: 0.52 });
@@ -593,24 +595,56 @@ export function addDetailedRoomFurniture(
     chairBack.position.set(0, 1.9, rd * 0.18 + 0.48);
     group.add(monitor, chairSeat, chairBack);
   } else {
-    const vw = Math.min(3.2, rw * 0.5);
-    const vanity = new THREE.Mesh(new THREE.BoxGeometry(vw, 2.1, 1.5), whiteMat);
-    vanity.position.set(0, 1.05, -rd * 0.22);
+    // Bathroom: vanity + sink + mirror, toilet (tank + bowl), bathmat & bathtub/shower
+    const vw = Math.min(2.8, rw * 0.48);
+    const vanity = new THREE.Mesh(new THREE.BoxGeometry(vw, 2.0, 1.35), whiteMat);
+    vanity.position.set(-rw * 0.16, 1.0, -rd * 0.26);
     vanity.castShadow = true;
-    const basin = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.35, 0.22, 14), whiteMat);
-    basin.position.set(0, 2.18, -rd * 0.22);
+    const basin = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.32, 0.2, 14), whiteMat);
+    basin.position.set(-rw * 0.16, 2.08, -rd * 0.26);
+    const faucet = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.05, 0.35, 8), metalMat);
+    faucet.position.set(-rw * 0.16, 2.25, -rd * 0.32);
     const mirror = new THREE.Mesh(
-      new THREE.BoxGeometry(Math.min(2.4, rw * 0.38), 1.8, 0.08),
+      new THREE.BoxGeometry(Math.min(2.2, rw * 0.38), 1.65, 0.08),
       new THREE.MeshStandardMaterial({ color: 0xbae6fd, metalness: 0.78, roughness: 0.08 })
     );
-    mirror.position.set(0, 3.4, -rd * 0.28);
-    const toilet = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.38, 1.25, 12), whiteMat);
-    toilet.position.set(rw * 0.22, 0.62, rd * 0.18);
-    group.add(vanity, basin, mirror, toilet);
+    mirror.position.set(-rw * 0.16, 3.3, -rd * 0.33);
+
+    // Toilet (bowl + cistern tank)
+    const toiletX = rw * 0.24;
+    const toiletZ = -rd * 0.22;
+    const bowl = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.34, 1.15, 14), whiteMat);
+    bowl.position.set(toiletX, 0.58, toiletZ + 0.18);
+    bowl.castShadow = true;
+    const tank = new THREE.Mesh(new THREE.BoxGeometry(0.9, 1.15, 0.42), whiteMat);
+    tank.position.set(toiletX, 1.35, toiletZ - 0.18);
+    tank.castShadow = true;
+
+    // Small bathmat
+    const bathmat = new THREE.Mesh(
+      new THREE.BoxGeometry(Math.min(2.2, rw * 0.4), 0.04, 1.2),
+      accentMat
+    );
+    bathmat.position.set(-rw * 0.16, 0.03, -rd * 0.02);
+
+    // Bathtub / shower enclosure
+    const tubW = Math.min(3.8, rw * 0.58);
+    const tubD = Math.min(2.1, rd * 0.32);
+    const tub = new THREE.Mesh(new THREE.BoxGeometry(tubW, 1.1, tubD), whiteMat);
+    tub.position.set(0, 0.55, rd * 0.24);
+    tub.castShadow = true;
+    const water = new THREE.Mesh(
+      new THREE.PlaneGeometry(tubW - 0.35, tubD - 0.35),
+      new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.1, metalness: 0.2, transparent: true, opacity: 0.7 })
+    );
+    water.rotation.x = -Math.PI / 2;
+    water.position.set(0, 1.12, rd * 0.24);
+
+    group.add(vanity, basin, faucet, mirror, bowl, tank, bathmat, tub, water);
   }
 
-  // Potted indoor plant in larger rooms
-  if (rw > 5.2 && rd > 5.2) {
+  // Potted indoor plant in larger non-bath rooms
+  if (room.kind !== 'bath' && rw > 5.2 && rd > 5.2) {
     const pot = new THREE.Mesh(
       new THREE.CylinderGeometry(0.42, 0.3, 0.75, 12),
       new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.7 })

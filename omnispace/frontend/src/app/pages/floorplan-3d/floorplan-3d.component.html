@@ -124,9 +124,18 @@
         </div>
 
         <div class="fp3d-room-chips" *ngIf="rooms.length">
-          <button type="button" *ngFor="let r of rooms" class="room-chip" (click)="focusRoom(r)" title="Click to focus camera on {{ r.label }}">
-            <i [style.background]="roomBadgeColor(r.kind)"></i> {{ r.label }}
-          </button>
+          <div *ngFor="let r of rooms" class="room-chip-row">
+            <button type="button" class="room-chip" (click)="focusRoom(r)" title="Click to focus camera on {{ r.label }}">
+              <i [style.background]="roomBadgeColor(r.kind)"></i> {{ r.label }}
+            </button>
+            <select [ngModel]="r.kind" (ngModelChange)="setRoomKind(r, $event)" aria-label="Room type for {{ r.label }}">
+              <option value="living">Living</option>
+              <option value="bedroom">Bedroom</option>
+              <option value="kitchen">Kitchen</option>
+              <option value="study">Study</option>
+              <option value="bath">Bath</option>
+            </select>
+          </div>
         </div>
 
         <label>
