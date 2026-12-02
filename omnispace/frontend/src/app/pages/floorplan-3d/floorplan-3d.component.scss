@@ -375,9 +375,25 @@
 }
 
 .fp3d-room-chips {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
   gap: 5px;
+}
+
+.room-chip-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+
+  select {
+    background: rgba(15, 23, 42, 0.85);
+    color: #cbd5e1;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 6px;
+    padding: 3px 6px;
+    font-size: 10px;
+    cursor: pointer;
+  }
 }
 
 .room-chip {

@@ -470,6 +470,21 @@ export class Floorplan3dComponent implements AfterViewInit, OnDestroy {
     return HOUSE_THEMES[this.themeKey].rooms[kind].hex;
   }
 
+  setRoomKind(room: RoomZone, kind: RoomZone['kind']) {
+    const labels: Record<RoomZone['kind'], string> = {
+      living: 'Living Room',
+      bedroom: 'Bedroom',
+      kitchen: 'Kitchen & Dining',
+      study: 'Study / Office',
+      bath: 'Bathroom'
+    };
+    room.kind = kind;
+    room.label = labels[kind];
+    this.buildRoom();
+    this.drawMinimap();
+    this.status = `Updated room to ${room.label} with matching furniture.`;
+  }
+
   get selectedFurniture(): CustomFurnitureItem | undefined {
     return this.customFurniture.find(f => f.id === this.selectedFurnitureId);
   }
