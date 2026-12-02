@@ -12,7 +12,6 @@ import {
   compressImageBlob,
   extractClipboardImageFromEvent,
   FloorPlanOpening,
-  generateSampleFloorPlanDataUrl,
   parseFloorPlanDataUrl,
   readClipboardImage,
   RoomZone
@@ -33,6 +32,12 @@ import {
   splitWallsAroundWindows
 } from './floorplan-3d-scene.helpers';
 import { CadConvertPayload, CadEditorComponent } from './cad-editor.component';
+import {
+  getInbuiltDesign,
+  INBUILT_PRESETS,
+  InbuiltPresetKey,
+  renderDesignBlueprintDataUrl
+} from './inbuilt-designs';
 
 type HouseThemeKey = keyof typeof HOUSE_THEMES;
 
@@ -87,6 +92,7 @@ export class Floorplan3dComponent implements AfterViewInit, OnDestroy {
   private renderer: any;
   private controls: any;
   private roomGroup: any;
+  inbuiltPresets = INBUILT_PRESETS;
   furniturePalette = FURNITURE_PALETTE;
   customFurniture: CustomFurnitureItem[] = [];
   selectedFurnitureId: string | null = null;
@@ -255,13 +261,25 @@ export class Floorplan3dComponent implements AfterViewInit, OnDestroy {
     this.walkKeys.clear();
   }
 
-  async loadSample(preset: 'APARTMENT' | 'VILLA' | 'STUDIO') {
-    const names = { APARTMENT: '2BHK Modern Apartment', VILLA: 'Luxury Sunlit Villa', STUDIO: 'Open Studio Loft' };
-    this.projectName = names[preset];
-    this.floorPlanImage = generateSampleFloorPlanDataUrl(preset);
-    await this.reanalyze(true);
-    this.setViewMode('ORBIT');
-    this.status = `Loaded ${names[preset]} (${this.rooms.length} rooms, ${this.walls.length} walls). Try Walkthrough or Auto-Tour!`;
+  async loadSample(preset: InbuiltPresetKey) {
+    const design = getInbuiltDesign(preset);
+    this.projectName = design.name;
+    this.roomWidthFt = design.widthFt;
+    this.roomLengthFt = design.lengthFt;
+    this.walls = design.walls.map(w => ({ ...w }));
+    this.openings = design.openings.map(o => ({ ...o }));
+    this.rooms = design.rooms.map(r => ({ ...r }));
+    this.customFurniture = [];
+    this.selectedFurnitureId = null;
+    this.floorPlanImage = renderDesignBlueprintDataUrl(design);
+
+    if (this.viewMode === 'CAD') {
+      this.buildRoom();
+    } else {
+      this.setViewMode(this.viewMode === 'WALKTHROUGH' ? 'ORBIT' : this.viewMode);
+    }
+    this.drawMinimap();
+    this.status = `Loaded ${design.name} (${this.rooms.length} rooms, ${this.openings.length} doors/windows).`;
     this.cdr.markForCheck();
   }
 
