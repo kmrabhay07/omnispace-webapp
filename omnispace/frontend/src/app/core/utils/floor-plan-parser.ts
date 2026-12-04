@@ -111,24 +111,71 @@ function mergeAdjacentBands(runs: GridRun[], minSpan: number): GridRun[] {
   return merged;
 }
 
+function mergeCollinearWalls(walls: FloorPlanWall[]): FloorPlanWall[] {
+  const horiz = walls
+    .filter(w => Math.abs(w.z2 - w.z1) <= Math.abs(w.x2 - w.x1))
+    .map(w => ({ min: Math.min(w.x1, w.x2), max: Math.max(w.x1, w.x2), pos: (w.z1 + w.z2) / 2, t: w.thickness }))
+    .sort((a, b) => a.pos - b.pos || a.min - b.min);
+  const vert = walls
+    .filter(w => Math.abs(w.x2 - w.x1) < Math.abs(w.z2 - w.z1))
+    .map(w => ({ min: Math.min(w.z1, w.z2), max: Math.max(w.z1, w.z2), pos: (w.x1 + w.x2) / 2, t: w.thickness }))
+    .sort((a, b) => a.pos - b.pos || a.min - b.min);
+
+  const mergeAxis = (list: { min: number; max: number; pos: number; t: number }[]) => {
+    const out: { min: number; max: number; pos: number; t: number }[] = [];
+    for (const seg of list) {
+      const hit = out.find(o => Math.abs(o.pos - seg.pos) <= 0.016 && seg.min <= o.max + 0.02 && seg.max >= o.min - 0.02);
+      if (hit) {
+        hit.min = Math.min(hit.min, seg.min);
+        hit.max = Math.max(hit.max, seg.max);
+        hit.pos = (hit.pos + seg.pos) / 2;
+        hit.t = Math.max(hit.t, seg.t);
+      } else {
+        out.push({ ...seg });
+      }
+    }
+    return out;
+  };
+
+  return [
+    ...mergeAxis(horiz).map(h => ({ x1: h.min, z1: h.pos, x2: h.max, z2: h.pos, thickness: h.t })),
+    ...mergeAxis(vert).map(v => ({ x1: v.pos, z1: v.min, x2: v.pos, z2: v.max, thickness: v.t }))
+  ];
+}
+
 export function extractWallsFromGrid(
   dark: Uint8Array,
   cols: number,
   rows: number,
   maxWalls = 240
 ): FloorPlanWall[] {
-  const minRun = Math.max(3, Math.round(Math.min(cols, rows) * 0.035));
-  const rawHoriz: GridRun[] = [];
+  const minRun = Math.max(3, Math.round(Math.min(cols, rows) * 0.025));
 
+  // Bridge 1-cell gaps along horizontal & vertical lines caused by anti-aliasing/JPEG
+  const bridged = new Uint8Array(dark);
+  for (let r = 0; r < rows; r++) {
+    for (let c = 1; c < cols - 1; c++) {
+      const i = r * cols + c;
+      if (!dark[i] && dark[i - 1] && dark[i + 1]) bridged[i] = 1;
+    }
+  }
+  for (let c = 0; c < cols; c++) {
+    for (let r = 1; r < rows - 1; r++) {
+      const i = r * cols + c;
+      if (!dark[i] && dark[i - cols] && dark[i + cols]) bridged[i] = 1;
+    }
+  }
+
+  const rawHoriz: GridRun[] = [];
   for (let r = 0; r < rows; r++) {
     let c = 0;
     while (c < cols) {
-      if (!dark[r * cols + c]) {
+      if (!bridged[r * cols + c]) {
         c++;
         continue;
       }
       const start = c;
-      while (c < cols && dark[r * cols + c]) c++;
+      while (c < cols && bridged[r * cols + c]) c++;
       const end = c - 1;
       if (end - start + 1 >= minRun) {
         rawHoriz.push({ start, end, bandStart: r, bandEnd: r });
@@ -150,15 +197,18 @@ export function extractWallsFromGrid(
   for (let c = 0; c < cols; c++) {
     let r = 0;
     while (r < rows) {
-      const idx = r * cols + c;
-      if (!dark[idx] || consumed[idx]) {
+      if (!bridged[r * cols + c]) {
         r++;
         continue;
       }
       const start = r;
-      while (r < rows && dark[r * cols + c]) r++;
+      let nonConsumed = 0;
+      while (r < rows && bridged[r * cols + c]) {
+        if (!consumed[r * cols + c]) nonConsumed++;
+        r++;
+      }
       const end = r - 1;
-      if (end - start + 1 >= minRun) {
+      if (end - start + 1 >= minRun && nonConsumed >= Math.max(2, minRun - 2)) {
         rawVert.push({ start, end, bandStart: c, bandEnd: c });
       }
     }
@@ -169,7 +219,7 @@ export function extractWallsFromGrid(
 
   for (const h of horizRuns) {
     const zCenter = ((h.bandStart + h.bandEnd + 1) / 2) / rows;
-    const thickness = clamp((h.bandEnd - h.bandStart + 1) / rows, 0.012, 0.08);
+    const thickness = clamp((h.bandEnd - h.bandStart + 1) / rows, 0.014, 0.06);
     walls.push({
       x1: clamp(h.start / cols, 0, 1),
       z1: clamp(zCenter, 0, 1),
@@ -181,7 +231,7 @@ export function extractWallsFromGrid(
 
   for (const v of vertRuns) {
     const xCenter = ((v.bandStart + v.bandEnd + 1) / 2) / cols;
-    const thickness = clamp((v.bandEnd - v.bandStart + 1) / cols, 0.012, 0.08);
+    const thickness = clamp((v.bandEnd - v.bandStart + 1) / cols, 0.014, 0.06);
     walls.push({
       x1: clamp(xCenter, 0, 1),
       z1: clamp(v.start / rows, 0, 1),
@@ -191,7 +241,7 @@ export function extractWallsFromGrid(
     });
   }
 
-  return walls
+  return mergeCollinearWalls(walls)
     .sort((a, b) => Math.hypot(b.x2 - b.x1, b.z2 - b.z1) - Math.hypot(a.x2 - a.x1, a.z2 - a.z1))
     .slice(0, maxWalls);
 }
@@ -270,7 +320,7 @@ export function detectRoomZones(
 
 export async function parseFloorPlanDataUrl(
   dataUrl: string,
-  threshold = 140
+  threshold = 165
 ): Promise<ParsedFloorPlan> {
   const img = new Image();
   await new Promise<void>((resolve, reject) => {
@@ -279,29 +329,44 @@ export async function parseFloorPlanDataUrl(
     img.src = dataUrl;
   });
 
-  const maxGrid = 112;
-  const scale = Math.min(1, maxGrid / Math.max(img.width, img.height));
-  const cols = Math.max(16, Math.round(img.width * scale));
-  const rows = Math.max(16, Math.round(img.height * scale));
+  // Render at high resolution first so 1-2px thin architectural walls are not blurred out
+  const srcScale = Math.min(1, 640 / Math.max(img.width, img.height));
+  const srcW = Math.max(32, Math.round(img.width * srcScale));
+  const srcH = Math.max(32, Math.round(img.height * srcScale));
+  const srcCanvas = document.createElement('canvas');
+  srcCanvas.width = srcW;
+  srcCanvas.height = srcH;
+  const sctx = srcCanvas.getContext('2d');
+  if (!sctx) throw new Error('Canvas 2D unavailable');
+  sctx.fillStyle = '#ffffff';
+  sctx.fillRect(0, 0, srcW, srcH);
+  sctx.drawImage(img, 0, 0, srcW, srcH);
+  const srcPixels = sctx.getImageData(0, 0, srcW, srcH).data;
 
-  const canvas = document.createElement('canvas');
-  canvas.width = cols;
-  canvas.height = rows;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error('Canvas 2D unavailable');
+  const maxGrid = 156;
+  const gridScale = Math.min(1, maxGrid / Math.max(img.width, img.height));
+  const cols = Math.max(16, Math.round(img.width * gridScale));
+  const rows = Math.max(16, Math.round(img.height * gridScale));
 
-  ctx.fillStyle = '#ffffff';
-  ctx.fillRect(0, 0, cols, rows);
-  ctx.drawImage(img, 0, 0, cols, rows);
-
-  const pixels = ctx.getImageData(0, 0, cols, rows).data;
+  // Min-luminance pooling: if any pixel in a cell's source block is dark, mark cell dark
   const rawDark = new Uint8Array(cols * rows);
-  for (let i = 0; i < cols * rows; i++) {
-    const p = i * 4;
-    const alpha = pixels[p + 3];
-    if (alpha < 80) continue;
-    const lum = 0.299 * pixels[p] + 0.587 * pixels[p + 1] + 0.114 * pixels[p + 2];
-    if (lum < threshold) rawDark[i] = 1;
+  for (let r = 0; r < rows; r++) {
+    const sy0 = Math.floor((r * srcH) / rows);
+    const sy1 = Math.max(sy0 + 1, Math.floor(((r + 1) * srcH) / rows));
+    for (let c = 0; c < cols; c++) {
+      const sx0 = Math.floor((c * srcW) / cols);
+      const sx1 = Math.max(sx0 + 1, Math.floor(((c + 1) * srcW) / cols));
+      let minLum = 255;
+      for (let sy = sy0; sy < sy1; sy++) {
+        for (let sx = sx0; sx < sx1; sx++) {
+          const p = (sy * srcW + sx) * 4;
+          if (srcPixels[p + 3] < 80) continue;
+          const lum = 0.299 * srcPixels[p] + 0.587 * srcPixels[p + 1] + 0.114 * srcPixels[p + 2];
+          if (lum < minLum) minLum = lum;
+        }
+      }
+      if (minLum < threshold) rawDark[r * cols + c] = 1;
+    }
   }
 
   // Filter isolated single-pixel text/noise speckles
@@ -351,11 +416,12 @@ export function detectOpenings(walls: FloorPlanWall[]): FloorPlanOpening[] {
   for (let i = 0; i < horiz.length; i++) {
     for (let j = i + 1; j < horiz.length; j++) {
       const a = horiz[i], b = horiz[j];
-      if (Math.abs(a.z - b.z) > 0.03) continue;
+      if (Math.abs(a.z - b.z) > 0.025) continue;
+      if (a.maxX - a.minX < 0.06 || b.maxX - b.minX < 0.06) continue;
       const left = a.minX < b.minX ? a : b;
       const right = a.minX < b.minX ? b : a;
       const gap = right.minX - left.maxX;
-      if (gap >= 0.045 && gap <= 0.18) {
+      if (gap >= 0.04 && gap <= 0.12) {
         const z = (left.z + right.z) / 2;
         openings.push({ x1: left.maxX, z1: z, x2: right.minX, z2: z, kind: 'door', thickness: Math.max(left.thickness, right.thickness) });
       }
@@ -366,11 +432,12 @@ export function detectOpenings(walls: FloorPlanWall[]): FloorPlanOpening[] {
   for (let i = 0; i < vert.length; i++) {
     for (let j = i + 1; j < vert.length; j++) {
       const a = vert[i], b = vert[j];
-      if (Math.abs(a.x - b.x) > 0.03) continue;
+      if (Math.abs(a.x - b.x) > 0.025) continue;
+      if (a.maxZ - a.minZ < 0.06 || b.maxZ - b.minZ < 0.06) continue;
       const top = a.minZ < b.minZ ? a : b;
       const bot = a.minZ < b.minZ ? b : a;
       const gap = bot.minZ - top.maxZ;
-      if (gap >= 0.045 && gap <= 0.18) {
+      if (gap >= 0.04 && gap <= 0.12) {
         const x = (top.x + bot.x) / 2;
         openings.push({ x1: x, z1: top.maxZ, x2: x, z2: bot.minZ, kind: 'door', thickness: Math.max(top.thickness, bot.thickness) });
       }
