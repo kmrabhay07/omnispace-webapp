@@ -11,6 +11,21 @@ spring:
     name: omnispace-backend
   mongodb:
     uri: ${SPRING_DATA_MONGODB_URI:${MONGODB_URI:${MONGO_DB_URI:${MONGO_URI:mongodb://localhost:27017/omnispace}}}}
+  mail:
+    host: ${SMTP_HOST:smtp.email.ap-mumbai-1.oci.oraclecloud.com}
+    port: ${SMTP_PORT:587}
+    username: ${SMTP_USERNAME:}
+    password: ${SMTP_PASSWORD:}
+    properties:
+      mail:
+        smtp:
+          auth: true
+          starttls:
+            enable: true
+            required: true
+          connectiontimeout: 8000
+          timeout: 8000
+          writetimeout: 8000
 
 app:
   proxy:
@@ -21,6 +36,11 @@ app:
   jwt:
     secret: ${JWT_SECRET}
     expiration-ms: 86400000
+  mail:
+    from: ${MAIL_FROM:}
+    status-to: ${STATUS_REPORT_TO:ak24nov2002@gmail.com}
+    status-cron: ${STATUS_REPORT_CRON:0 0 9 * * *}
+    frontend-url: ${FRONTEND_URL:https://omnispace-webapp-x3xh.vercel.app}
 
 logging:
   level:

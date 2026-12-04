@@ -2,8 +2,10 @@ package com.omnispace;
 import com.omnispace.controller.AuthController;
 import com.omnispace.dto.*;
 import com.omnispace.model.User;
+import com.omnispace.repository.PasswordResetTokenRepository;
 import com.omnispace.repository.UserRepository;
 import com.omnispace.security.*;
+import com.omnispace.service.EmailService;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.authentication.*;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -11,8 +13,10 @@ import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 class AuthTest {
     AuthenticationManager manager=mock(AuthenticationManager.class);UserRepository users=mock(UserRepository.class);
-    PasswordEncoder encoder=mock(PasswordEncoder.class);JwtTokenProvider tokens=mock(JwtTokenProvider.class);CurrentUser current=mock(CurrentUser.class);
-    AuthController controller=new AuthController(manager,users,encoder,tokens,current);
+    PasswordResetTokenRepository resetTokens=mock(PasswordResetTokenRepository.class);
+    PasswordEncoder encoder=mock(PasswordEncoder.class);JwtTokenProvider tokens=mock(JwtTokenProvider.class);
+    CurrentUser current=mock(CurrentUser.class);EmailService emailService=mock(EmailService.class);
+    AuthController controller=new AuthController(manager,users,resetTokens,encoder,tokens,current,emailService);
     @Test void wrongPasswordNeverCreatesSession() {
         when(manager.authenticate(any())).thenThrow(new BadCredentialsException("Wrong password"));
         AuthRequest.Login input=new AuthRequest.Login();input.setEmail("user@example.com");input.setPassword("wrong");
