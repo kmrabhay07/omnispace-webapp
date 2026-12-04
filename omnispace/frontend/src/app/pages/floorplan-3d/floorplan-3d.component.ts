@@ -67,7 +67,7 @@ export class Floorplan3dComponent implements AfterViewInit, OnDestroy {
   ceilingHeightFt = 10;
   wallColor = '#FFF8F0';
   floorPlanOpacity = 0.55;
-  threshold = 140;
+  threshold = 165;
 
   themeKey: HouseThemeKey = 'VIBRANT';
   themeList: { key: HouseThemeKey; name: string; swatch: string }[] = (Object.keys(HOUSE_THEMES) as HouseThemeKey[]).map(key => ({
