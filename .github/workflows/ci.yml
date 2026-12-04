@@ -107,7 +107,13 @@ jobs:
           sudo -n install -d -m 0750 /logs/omnispace
           # Compose's resolved config may contain credentials. Keep it in the private temporary directory.
           umask 077
-          sudo -n docker compose config > "$build_dir/compose-base.yaml"
+          if [[ -f compose.vault.yaml && -f start-from-vault.sh ]]; then
+            VAULT_MONGODB_URI=$(sed 's/^sudo -E docker compose.*/echo "$VAULT_MONGODB_URI"/; s/^echo "Backend restarted.*//' start-from-vault.sh | bash)
+            export VAULT_MONGODB_URI
+            sudo -n -E docker compose -f compose.yaml -f compose.override.yaml -f compose.vault.yaml config > "$build_dir/compose-base.yaml"
+          else
+            sudo -n docker compose config > "$build_dir/compose-base.yaml"
+          fi
           cat > "$build_dir/compose-logs.yaml" <<'COMPOSE'
           services:
             backend:
