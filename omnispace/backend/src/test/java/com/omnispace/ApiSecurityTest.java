@@ -77,7 +77,7 @@ class ApiSecurityTest {
     }
 
     @Test void repeatedLoginRequestsAreThrottledByClient() throws Exception {
-        for (int attempt = 0; attempt < 30; attempt++) {
+        for (int attempt = 0; attempt < 10; attempt++) {
             mvc.perform(post("/api/auth/login").with(request -> {
                 request.setRemoteAddr("192.0.2.10");
                 return request;

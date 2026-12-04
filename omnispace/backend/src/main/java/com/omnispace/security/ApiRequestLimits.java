@@ -17,7 +17,8 @@ import org.springframework.web.util.UrlPathHelper;
 
 public final class ApiRequestLimits extends OncePerRequestFilter {
     private static final long WINDOW = Duration.ofMinutes(1).toNanos();
-    private final Budget login = new Budget(30, 240);
+    private final Budget login = new Budget(10, 120);
+    private final Budget passwordReset = new Budget(5, 60);
     private final Budget signup = new Budget(12, 120);
     private final Budget browse = new Budget(240, 2400);
     private final Budget write = new Budget(30, 180);
@@ -31,6 +32,9 @@ public final class ApiRequestLimits extends OncePerRequestFilter {
         int maxBody = 0;
         if ("POST".equals(method) && "/api/auth/login".equals(path)) {
             budget = login;
+            maxBody = 8192;
+        } else if ("POST".equals(method) && ("/api/auth/forgot-password".equals(path) || "/api/auth/reset-password".equals(path))) {
+            budget = passwordReset;
             maxBody = 8192;
         } else if ("POST".equals(method) && "/api/auth/register".equals(path)) {
             budget = signup;
