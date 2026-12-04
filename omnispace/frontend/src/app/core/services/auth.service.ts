@@ -45,6 +45,12 @@ export class AuthService {
     this.logout();
     return this.http.post<AuthResponse>(`${this.apiUrl}/login`, data).pipe(tap(res => this.accept(res)));
   }
+  forgotPassword(email: string): Observable<{ message: string }> {
+    return this.http.post<{ message: string }>(`${this.apiUrl}/forgot-password`, { email });
+  }
+  resetPassword(token: string, newPassword: string): Observable<{ message: string }> {
+    return this.http.post<{ message: string }>(`${this.apiUrl}/reset-password`, { token, newPassword });
+  }
   private accept(res: AuthResponse) {
     const user: User = { id: res.id, name: res.name, email: res.email, role: res.role, token: res.token };
     if (!validSession(user)) throw new Error('The server did not return a valid session. Please try again.');
