@@ -388,6 +388,7 @@ export class DesignerComponent implements OnInit, AfterViewInit, OnDestroy {
     try {
       const parsed = await parseFloorPlanDataUrl(this.floorPlanImage, this.floorPlanThreshold);
       this.floorPlanWalls = parsed.walls;
+      this.floorPlanImage = parsed.image;
       if (adjustRoomSize) {
         const minW = Math.max(4, ...this.placedItems.filter(p => !p.hidden).map(p => footprint(p).width));
         const minL = Math.max(4, ...this.placedItems.filter(p => !p.hidden).map(p => footprint(p).depth));

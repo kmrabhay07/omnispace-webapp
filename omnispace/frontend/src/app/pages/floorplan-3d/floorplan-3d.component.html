@@ -7,7 +7,7 @@
 
     <div class="fp3d-views">
       <button type="button" [class.active]="viewMode === 'CAD'" (click)="setViewMode('CAD')">
-        <i class="fa-solid fa-drafting-compass"></i> 2D CAD Draw
+        <i class="fa-solid fa-drafting-compass"></i> 2D Edit + 3D
       </button>
       <button type="button" [class.active]="viewMode === 'ORBIT'" (click)="setViewMode('ORBIT')">
         <i class="fa-solid fa-cube"></i> 3D Dollhouse
@@ -134,13 +134,21 @@
               <option value="kitchen">Kitchen</option>
               <option value="study">Study</option>
               <option value="bath">Bath</option>
+              <option value="hall">Hallway</option>
             </select>
           </div>
         </div>
 
-        <label>
+        <div class="fp3d-size">
+          <span>Real size of this plan (ft)</span>
+          <label>Width <input type="number" min="4" max="100" step="0.5" [ngModel]="roomWidthFt" [ngModelOptions]="{ updateOn: 'change' }" (ngModelChange)="setPlanSize('width', $event)"></label>
+          <label>Length <input type="number" min="4" max="100" step="0.5" [ngModel]="roomLengthFt" [ngModelOptions]="{ updateOn: 'change' }" (ngModelChange)="setPlanSize('length', $event)"></label>
+          <small>Know one wall? In 2D Edit, click it and type its length.</small>
+        </div>
+
+        <label *ngIf="uploadedImage">
           Wall detection sensitivity ({{ threshold }})
-          <input type="range" min="60" max="210" step="5" [(ngModel)]="threshold" (change)="reanalyze(false)">
+          <input type="range" min="60" max="210" step="5" [(ngModel)]="threshold" (change)="reanalyze()">
         </label>
 
         <label>
@@ -159,17 +167,21 @@
       </div>
     </aside>
 
-    <main class="fp3d-viewport-wrap">
+    <main class="fp3d-viewport-wrap" [class.split]="viewMode === 'CAD'">
       <app-cad-editor
         *ngIf="viewMode === 'CAD'"
         [widthFt]="roomWidthFt"
         [lengthFt]="roomLengthFt"
         [initialWalls]="walls"
         [initialOpenings]="openings"
-        (convertTo3d)="onCadConvert($event)"
+        [initialRooms]="rooms"
+        [traceImage]="fromPicture ? floorPlanImage : ''"
+        (planChange)="onPlanChange($event)"
+        (scaleChange)="scalePlan($event)"
+        (view3d)="setViewMode('ORBIT')"
       ></app-cad-editor>
 
-      <div class="fp3d-canvas" #viewportRef [hidden]="viewMode === 'CAD'"></div>
+      <div class="fp3d-canvas" #viewportRef></div>
 
       <div class="fp3d-minimap" *ngIf="floorPlanImage && viewMode !== 'CAD'">
         <span>LIVE 2D PLAN</span>

@@ -1,7 +1,7 @@
 .fp3d-page {
   display: flex;
   flex-direction: column;
-  height: calc(100vh - 72px);
+  height: calc(100vh - 88px);
   background: #0f172a;
   color: #f8fafc;
 }
@@ -439,6 +439,33 @@
   height: 100%;
 }
 
+.fp3d-viewport-wrap.split {
+  display: flex;
+
+  app-cad-editor { flex: 1.25; min-width: 0; height: 100%; }
+  .fp3d-canvas { flex: 1; min-width: 0; border-left: 2px solid #38bdf8; overflow: hidden; }
+}
+
+.fp3d-size {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px 10px;
+  font-size: 12px;
+
+  span, small { grid-column: 1 / -1; }
+  span { font-weight: 600; }
+  small { color: #94a3b8; }
+  input {
+    width: 100%;
+    margin-top: 3px;
+    padding: 6px 8px;
+    border-radius: 6px;
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    background: #0f172a;
+    color: #f8fafc;
+  }
+}
+
 .fp3d-minimap {
   position: absolute;
   top: 16px;
@@ -524,5 +551,12 @@
   .fp3d-body { flex-direction: column; }
   .fp3d-sidebar { width: 100%; border-right: 0; border-bottom: 1px solid rgba(255, 255, 255, 0.1); }
   .fp3d-viewport-wrap { height: 65vh; min-height: 380px; }
+  .fp3d-viewport-wrap.split {
+    height: auto;
+    flex-direction: column;
+
+    app-cad-editor { flex: none; height: 70vh; min-height: 480px; }
+    .fp3d-canvas { flex: none; height: 45vh; min-height: 280px; border-left: 0; border-top: 2px solid #38bdf8; }
+  }
   .fp3d-minimap { display: none; }
 }

@@ -1,6 +1,5 @@
 import * as THREE from 'three';
-import { FloorPlanWall } from '../../core/models/design-project.model';
-import { FloorPlanOpening, RoomZone } from '../../core/utils/floor-plan-parser';
+import { FloorPlanOpening, roomClearArea, RoomZone } from '../../core/utils/plan-geometry';
 
 export interface RoomPalette {
   floor: number;
@@ -35,7 +34,8 @@ export const HOUSE_THEMES: Record<'VIBRANT' | 'MEDITERRANEAN' | 'NORDIC' | 'NIGH
       bedroom: { floor: 0xddd6fe, accent: 0x8b5cf6, hex: '#a78bfa' },
       kitchen: { floor: 0xbbf7d0, accent: 0x10b981, hex: '#34d399' },
       study: { floor: 0xfecdd3, accent: 0xf43f5e, hex: '#fb7185' },
-      bath: { floor: 0xa5f3fc, accent: 0x06b6d4, hex: '#22d3ee' }
+      bath: { floor: 0xa5f3fc, accent: 0x06b6d4, hex: '#22d3ee' },
+      hall: { floor: 0xe2e8f0, accent: 0x64748b, hex: '#94a3b8' }
     }
   },
   MEDITERRANEAN: {
@@ -52,7 +52,8 @@ export const HOUSE_THEMES: Record<'VIBRANT' | 'MEDITERRANEAN' | 'NORDIC' | 'NIGH
       bedroom: { floor: 0xfef08a, accent: 0xca8a04, hex: '#facc15' },
       kitchen: { floor: 0x99f6e4, accent: 0x0d9488, hex: '#2dd4bf' },
       study: { floor: 0xfecaca, accent: 0xdc2626, hex: '#f87171' },
-      bath: { floor: 0xbae6fd, accent: 0x0284c7, hex: '#38bdf8' }
+      bath: { floor: 0xbae6fd, accent: 0x0284c7, hex: '#38bdf8' },
+      hall: { floor: 0xe7d3bd, accent: 0xa16207, hex: '#d6b48c' }
     }
   },
   NORDIC: {
@@ -69,7 +70,8 @@ export const HOUSE_THEMES: Record<'VIBRANT' | 'MEDITERRANEAN' | 'NORDIC' | 'NIGH
       bedroom: { floor: 0xe9d5ff, accent: 0x9333ea, hex: '#c084fc' },
       kitchen: { floor: 0xd1fae5, accent: 0x059669, hex: '#34d399' },
       study: { floor: 0xfce7f3, accent: 0xdb2777, hex: '#f472b6' },
-      bath: { floor: 0xcffafe, accent: 0x0891b2, hex: '#22d3ee' }
+      bath: { floor: 0xcffafe, accent: 0x0891b2, hex: '#22d3ee' },
+      hall: { floor: 0xe5e7eb, accent: 0x6b7280, hex: '#9ca3af' }
     }
   },
   NIGHT: {
@@ -86,7 +88,8 @@ export const HOUSE_THEMES: Record<'VIBRANT' | 'MEDITERRANEAN' | 'NORDIC' | 'NIGH
       bedroom: { floor: 0x312e81, accent: 0x6366f1, hex: '#818cf8' },
       kitchen: { floor: 0x064e3b, accent: 0x10b981, hex: '#34d399' },
       study: { floor: 0x831843, accent: 0xec4899, hex: '#f472b6' },
-      bath: { floor: 0x164e63, accent: 0x06b6d4, hex: '#22d3ee' }
+      bath: { floor: 0x164e63, accent: 0x06b6d4, hex: '#22d3ee' },
+      hall: { floor: 0x3f3f5a, accent: 0x94a3b8, hex: '#94a3b8' }
     }
   }
 };
@@ -160,67 +163,6 @@ export function createTileFloorTexture(baseHex: number, repeatX = 4, repeatY = 4
   tex.repeat.set(repeatX, repeatY);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
-}
-
-/**
- * Splits wall segments wherever a window opening sits on them so window glass
- * is genuinely transparent rather than occluded by a solid wall box.
- */
-export function splitWallsAroundWindows(
-  walls: FloorPlanWall[],
-  openings: FloorPlanOpening[]
-): FloorPlanWall[] {
-  const windows = openings.filter(op => op.kind === 'window');
-  if (!windows.length) return walls;
-
-  const result: FloorPlanWall[] = [];
-  for (const w of walls) {
-    const isHoriz = Math.abs(w.z2 - w.z1) <= Math.abs(w.x2 - w.x1);
-    const wStart = isHoriz ? Math.min(w.x1, w.x2) : Math.min(w.z1, w.z2);
-    const wEnd = isHoriz ? Math.max(w.x1, w.x2) : Math.max(w.z1, w.z2);
-    const wPos = isHoriz ? (w.z1 + w.z2) / 2 : (w.x1 + w.x2) / 2;
-
-    const cuts = windows
-      .filter(win => {
-        const winHoriz = Math.abs(win.z2 - win.z1) <= Math.abs(win.x2 - win.x1);
-        if (winHoriz !== isHoriz) return false;
-        const winPos = winHoriz ? (win.z1 + win.z2) / 2 : (win.x1 + win.x2) / 2;
-        if (Math.abs(winPos - wPos) > 0.02) return false;
-        const s = winHoriz ? Math.min(win.x1, win.x2) : Math.min(win.z1, win.z2);
-        const e = winHoriz ? Math.max(win.x1, win.x2) : Math.max(win.z1, win.z2);
-        return e > wStart + 0.005 && s < wEnd - 0.005;
-      })
-      .map(win => ({
-        s: Math.max(wStart, isHoriz ? Math.min(win.x1, win.x2) : Math.min(win.z1, win.z2)),
-        e: Math.min(wEnd, isHoriz ? Math.max(win.x1, win.x2) : Math.max(win.z1, win.z2))
-      }))
-      .sort((a, b) => a.s - b.s);
-
-    if (!cuts.length) {
-      result.push(w);
-      continue;
-    }
-
-    let cursor = wStart;
-    for (const cut of cuts) {
-      if (cut.s - cursor > 0.01) {
-        result.push(
-          isHoriz
-            ? { x1: cursor, z1: w.z1, x2: cut.s, z2: w.z2, thickness: w.thickness }
-            : { x1: w.x1, z1: cursor, x2: w.x2, z2: cut.s, thickness: w.thickness }
-        );
-      }
-      cursor = Math.max(cursor, cut.e);
-    }
-    if (wEnd - cursor > 0.01) {
-      result.push(
-        isHoriz
-          ? { x1: cursor, z1: w.z1, x2: wEnd, z2: w.z2, thickness: w.thickness }
-          : { x1: w.x1, z1: cursor, x2: w.x2, z2: wEnd, thickness: w.thickness }
-      );
-    }
-  }
-  return result;
 }
 
 export function createRoomLabelSprite(label: string, dims: string, accentHex: string): THREE.Sprite {
@@ -411,10 +353,12 @@ export function addDetailedRoomFurniture(
   isNight: boolean,
   parent: THREE.Group
 ) {
-  const rw = room.width * w;
-  const rd = room.depth * l;
-  const cx = (room.x + room.width / 2 - 0.5) * w;
-  const cz = (room.z + room.depth / 2 - 0.5) * l;
+  // Furnish the largest clear rectangle, so nothing lands in a wall of an L-shaped room.
+  const area = roomClearArea(room);
+  const rw = area.width * w;
+  const rd = area.depth * l;
+  const cx = (area.x + area.width / 2 - 0.5) * w;
+  const cz = (area.z + area.depth / 2 - 0.5) * l;
   if (rw < 3 || rd < 3) return;
 
   const group = new THREE.Group();
@@ -429,6 +373,10 @@ export function addDetailedRoomFurniture(
     rug.position.y = 0.025;
     rug.receiveShadow = true;
     group.add(rug);
+  }
+  if (room.kind === 'hall') {
+    parent.add(group);
+    return;
   }
 
   const woodMat = new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.55 });

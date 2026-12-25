@@ -1,5 +1,5 @@
 import { FloorPlanWall } from '../../core/models/design-project.model';
-import { FloorPlanOpening, RoomZone } from '../../core/utils/floor-plan-parser';
+import { FloorPlanOpening, roomClearArea, RoomZone } from '../../core/utils/plan-geometry';
 
 export type InbuiltPresetKey = 'APARTMENT' | 'VILLA' | 'STUDIO' | 'THREE_BHK';
 
@@ -31,10 +31,10 @@ const RAW_DESIGNS: Record<InbuiltPresetKey, InbuiltDesign> = {
       { x1: 0.04, z1: 0.96, x2: 0.22, z2: 0.96, thickness: T },
       { x1: 0.31, z1: 0.96, x2: 0.96, z2: 0.96, thickness: T },
 
-      // Center vertical spine x = 0.52 (doorways to Master 0.20..0.30, Bath 0.52..0.60, Bed 2 0.78..0.87)
+      // Center vertical spine x = 0.52 (doorways to Master 0.20..0.30, Bath 0.575..0.665, Bed 2 0.78..0.87)
       { x1: 0.52, z1: 0.04, x2: 0.52, z2: 0.20, thickness: T },
-      { x1: 0.52, z1: 0.30, x2: 0.52, z2: 0.52, thickness: T },
-      { x1: 0.52, z1: 0.60, x2: 0.52, z2: 0.78, thickness: T },
+      { x1: 0.52, z1: 0.30, x2: 0.52, z2: 0.575, thickness: T },
+      { x1: 0.52, z1: 0.665, x2: 0.52, z2: 0.78, thickness: T },
       { x1: 0.52, z1: 0.87, x2: 0.52, z2: 0.96, thickness: T },
 
       // Living / Kitchen partial divider z = 0.56 (wide open arch 0.16..0.40)
@@ -52,7 +52,7 @@ const RAW_DESIGNS: Record<InbuiltPresetKey, InbuiltDesign> = {
     openings: [
       { kind: 'door', x1: 0.22, z1: 0.96, x2: 0.31, z2: 0.96, thickness: T },
       { kind: 'door', x1: 0.52, z1: 0.20, x2: 0.52, z2: 0.30, thickness: T },
-      { kind: 'door', x1: 0.52, z1: 0.52, x2: 0.52, z2: 0.60, thickness: T },
+      { kind: 'door', x1: 0.52, z1: 0.575, x2: 0.52, z2: 0.665, thickness: T },
       { kind: 'door', x1: 0.52, z1: 0.78, x2: 0.52, z2: 0.87, thickness: T },
       { kind: 'door', x1: 0.79, z1: 0.48, x2: 0.87, z2: 0.48, thickness: T },
       // Panoramic windows
@@ -232,7 +232,7 @@ export function getInbuiltDesign(key: InbuiltPresetKey): InbuiltDesign {
   return RAW_DESIGNS[key];
 }
 
-export function renderDesignBlueprintDataUrl(design: InbuiltDesign): string {
+export function renderDesignBlueprintDataUrl(design: Pick<InbuiltDesign, 'widthFt' | 'lengthFt' | 'walls' | 'openings' | 'rooms'>): string {
   const canvas = document.createElement('canvas');
   canvas.width = 960;
   canvas.height = Math.round((960 * design.lengthFt) / Math.max(1, design.widthFt));
@@ -262,8 +262,9 @@ export function renderDesignBlueprintDataUrl(design: InbuiltDesign): string {
 
   // Room labels & dimensions
   for (const r of design.rooms) {
-    const cx = (r.x + r.width / 2) * w;
-    const cy = (r.z + r.depth / 2) * h;
+    const area = roomClearArea(r);
+    const cx = (area.x + area.width / 2) * w;
+    const cy = (area.z + area.depth / 2) * h;
     ctx.fillStyle = '#475569';
     ctx.font = 'bold 16px Inter, system-ui, sans-serif';
     ctx.textAlign = 'center';

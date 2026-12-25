@@ -12,6 +12,14 @@ A property marketplace and interior design studio built with Angular 22, Three.j
 - Upload room and furniture photos, arrange original bundled GLB sofa/table/chair/bed models, use measured placement, quarter-foot snapping, pointer/touch controls, undo/redo, and PNG export.
 - Room photos are reference backdrops; furniture photos are flat panels. Uploaded photos are not automatically reconstructed into 3D geometry.
 
+## 2D to 3D studio (`/floorplan-3d`)
+
+- Upload, drop or paste a flat floor plan (JPG, PNG, WebP). Walls, doors, windows and rooms are read in the browser (`plan-vectorizer.ts`): solid, outlined or slanted walls, light or dark sheets, with lettering and drawn furniture ignored. Photos taken at an angle and very dense multi-flat drawings are not supported.
+- Size is estimated from door widths and room types from size and shape. Both are guesses: correct them with the plan size fields, or select a wall, type its real length and choose "Scale whole plan to this".
+- 2D Edit + 3D shows both side by side; every edit updates the 3D house. Walls, doors and windows can be moved, resized and deleted, with undo/redo.
+- Walkthrough stops at walls and passes through doors; the auto-tour visits every room it can reach.
+- Saving stores walls, picture and furniture. Doors, windows and room names are not stored yet, and saved plans do not reopen in this studio.
+
 ## Studio precision editing
 
 - Enter exact room width/length (4–100 ft) and ceiling height (6–30 ft), with decimal-feet or metric display. Canonical saved dimensions remain feet, so older projects need no data migration. Switching units changes display, not physical size.
