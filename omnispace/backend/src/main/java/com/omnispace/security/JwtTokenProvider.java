@@ -24,6 +24,11 @@ public class JwtTokenProvider {
         return Keys.hmacShaKeyFor(jwtSecret.getBytes(StandardCharsets.UTF_8));
     }
 
+    /** Our tokens are signed and never compressed, so nothing a client sends is ever decompressed (GHSA-j78m-9g88-c867). */
+    private JwtParser parser() {
+        return Jwts.parser().zip().clear().and().verifyWith(getSigningKey()).build();
+    }
+
     public String generateToken(Authentication authentication) {
         UserDetails userPrincipal = (UserDetails) authentication.getPrincipal();
         Date now = new Date();
@@ -38,9 +43,7 @@ public class JwtTokenProvider {
     }
 
     public String getEmailFromJwtToken(String token) {
-        return Jwts.parser()
-                .verifyWith(getSigningKey())
-                .build()
+        return parser()
                 .parseSignedClaims(token)
                 .getPayload()
                 .getSubject();
@@ -48,7 +51,7 @@ public class JwtTokenProvider {
 
     public boolean validateJwtToken(String authToken) {
         try {
-            Jwts.parser().verifyWith(getSigningKey()).build().parseSignedClaims(authToken);
+            parser().parseSignedClaims(authToken);
             return true;
         } catch (JwtException | IllegalArgumentException e) {
             return false;

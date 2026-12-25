@@ -1,0 +1,4 @@
+[[IgnoredVulns]]
+id = "GHSA-j78m-9g88-c867"
+effectiveUntil = 2027-03-31
+reason = "jjwt has no fixed release yet. JwtTokenProvider only accepts signed tokens and turns decompression off; JwtTokenProviderTest covers the attack. Remove once jjwt publishes a fix."

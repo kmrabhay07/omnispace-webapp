@@ -1,6 +1,6 @@
 # OmniSpace
 
-A property marketplace and interior design studio built with Angular 22, Three.js, Java 17, Spring Boot 3.2.3, and MongoDB.
+A property marketplace and interior design studio built with Angular 22, Three.js, Java 17, Spring Boot 4.1, and MongoDB.
 
 ## Implemented workflows
 
