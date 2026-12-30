@@ -1,11 +1,10 @@
 import { AfterViewInit, ChangeDetectorRef, Component, ElementRef, HostListener, OnDestroy, ViewChild, inject } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import { CommonModule, Location } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { Router } from '@angular/router';
+import { ActivatedRoute, Router } from '@angular/router';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { FloorPlanWall } from '../../core/models/design-project.model';
-import { PlacedFurniture } from '../../core/models/furniture-item.model';
+import { DesignProject, FloorPlanWall } from '../../core/models/design-project.model';
 import { AuthService } from '../../core/services/auth.service';
 import { DesignService } from '../../core/services/design.service';
 import {
@@ -16,11 +15,14 @@ import {
 } from '../../core/utils/floor-plan-parser';
 import {
   FloorPlanOpening,
+  hitsWall,
   PlanPoint,
   ROOM_LABELS,
   roomClearArea,
   RoomZone,
-  splitWallsAtOpenings,
+  roomAt,
+  roomStops,
+  toFeet,
   tourRoute,
   walkBarriers,
   WallLine,
@@ -28,18 +30,23 @@ import {
 } from '../../core/utils/plan-geometry';
 import { disposeObject } from '../../core/utils/three-resources';
 import {
-  addDetailedRoomFurniture,
-  addExteriorSite,
-  buildOpening3D,
-  buildStandaloneFurniture3D,
-  createPlankFloorTexture,
   createRoomLabelSprite,
-  createTileFloorTexture,
+  CUSTOM_MODELS,
   CustomFurnitureItem,
   CustomFurnitureKind,
   FURNITURE_PALETTE,
-  HOUSE_THEMES
+  HOUSE_THEMES,
+  HouseThemeKey,
+  ROOM_COLORS
 } from './floorplan-3d-scene.helpers';
+import { Batch } from './scene/batch';
+import { FurnitureMaker } from './scene/furniture-models';
+import { buildGarden } from './scene/garden';
+import { buildHouse, House } from './scene/house';
+import { MaterialLibrary } from './scene/materials';
+import { furnishRooms, furnitureBarriers, PlacedModel } from './scene/room-layout';
+import { Stage } from './scene/stage';
+import { designToPlan, isOlderDesign, keepDraft, planToDesign, StudioPlan, takeDraft } from './saved-plan';
 import { CadEditorComponent, CadPlan } from './cad-editor.component';
 import {
   getInbuiltDesign,
@@ -48,7 +55,10 @@ import {
   renderDesignBlueprintDataUrl
 } from './inbuilt-designs';
 
-type HouseThemeKey = keyof typeof HOUSE_THEMES;
+/** Eye level of the visitor, in feet. */
+const EYE = 5.4;
+/** Height at which the walls are cut in the open view from above. */
+const CUT = 5.6;
 
 @Component({
   selector: 'app-floorplan-3d',
@@ -69,8 +79,10 @@ export class Floorplan3dComponent implements AfterViewInit, OnDestroy {
   private designService = inject(DesignService);
   private auth = inject(AuthService);
   private router = inject(Router);
+  private route = inject(ActivatedRoute);
+  private location = inject(Location);
 
-  projectName = 'Colorful 3D House';
+  projectName = 'My 3D House';
   floorPlanImage = '';
   /** The untouched upload, while the plan still matches it; lets the detection be re-run. */
   uploadedImage = '';
@@ -82,11 +94,11 @@ export class Floorplan3dComponent implements AfterViewInit, OnDestroy {
   roomWidthFt = 36;
   roomLengthFt = 27;
   ceilingHeightFt = 10;
-  wallColor = '#FFF8F0';
-  floorPlanOpacity = 0.55;
+  wallColor = HOUSE_THEMES.NATURAL.wall;
+  floorPlanOpacity = 0;
   threshold = 165;
 
-  themeKey: HouseThemeKey = 'VIBRANT';
+  themeKey: HouseThemeKey = 'NATURAL';
   themeList: { key: HouseThemeKey; name: string; swatch: string }[] = (Object.keys(HOUSE_THEMES) as HouseThemeKey[]).map(key => ({
     key,
     name: HOUSE_THEMES[key].name,
@@ -99,23 +111,33 @@ export class Floorplan3dComponent implements AfterViewInit, OnDestroy {
   dollhouseCutaway = true;
   viewMode: 'CAD' | 'WALKTHROUGH' | 'ORBIT' | 'TOP' = 'ORBIT';
   autoTour = false;
+  /** Room the visitor is standing in during the walkthrough. */
+  currentRoom: RoomZone | null = null;
   dragOver = false;
   saving = false;
+  /** The design was changed elsewhere since it was opened here. */
+  conflict = false;
   error = '';
   status = '';
 
-  private scene: any;
-  private camera: any;
-  private renderer: any;
-  private controls: any;
-  private roomGroup: any;
+  /** The stored design being edited; saving updates it. */
+  private opened?: DesignProject;
+  /** Goes up with every other plan shown, so late answers for the previous one are ignored. */
+  private planNumber = 0;
+  private stage?: Stage;
+  private camera?: THREE.PerspectiveCamera;
+  private controls?: OrbitControls;
+  private library = new MaterialLibrary();
+  private roomGroup?: THREE.Group;
+  private placedGroup?: THREE.Group;
+  private house?: House;
+  private layout: PlacedModel[] = [];
+  private underlay?: { image: string; texture: THREE.Texture };
   inbuiltPresets = INBUILT_PRESETS;
   furniturePalette = FURNITURE_PALETTE;
   customFurniture: CustomFurnitureItem[] = [];
   selectedFurnitureId: string | null = null;
 
-  private hemiLight: any;
-  private sunLight: any;
   private animId = 0;
   private resizeObserver?: ResizeObserver;
   private destroyed = false;
@@ -130,10 +152,15 @@ export class Floorplan3dComponent implements AfterViewInit, OnDestroy {
   private lookPrev = { x: 0, y: 0 };
   private tour: PlanPoint[] = [];
   private tourAt = 0;
+  /** A walk to a clicked spot ends there; the tour keeps going round. */
+  private tourOnce = false;
+  private speed = { forward: 0, strafe: 0 };
+  private stride = 0;
+  private press = { x: 0, y: 0, at: 0 };
   private barriers: WallLine[] = [];
 
   private getNdc(e: PointerEvent): THREE.Vector2 {
-    const rect = this.renderer.domElement.getBoundingClientRect();
+    const rect = this.stage!.renderer.domElement.getBoundingClientRect();
     return new THREE.Vector2(
       ((e.clientX - rect.left) / rect.width) * 2 - 1,
       -((e.clientY - rect.top) / rect.height) * 2 + 1
@@ -141,18 +168,18 @@ export class Floorplan3dComponent implements AfterViewInit, OnDestroy {
   }
 
   private readonly onPointerDown = (e: PointerEvent) => {
-    if (!this.renderer || !this.camera) return;
+    if (!this.stage || !this.camera) return;
     if (this.viewMode === 'WALKTHROUGH') {
-      this.autoTour = false;
       this.looking = true;
+      this.press = { x: e.clientX, y: e.clientY, at: performance.now() };
       this.lookPrev = { x: e.clientX, y: e.clientY };
-      this.renderer.domElement.setPointerCapture(e.pointerId);
+      this.stage.renderer.domElement.setPointerCapture(e.pointerId);
       return;
     }
 
-    if (this.customFurniture.length && this.roomGroup) {
+    if (this.customFurniture.length && this.placedGroup) {
       this.raycaster.setFromCamera(this.getNdc(e), this.camera);
-      const hits = this.raycaster.intersectObjects(this.roomGroup.children, true);
+      const hits = this.raycaster.intersectObjects(this.placedGroup.children, true);
       let hitId: string | null = null;
       for (const hit of hits) {
         let obj: THREE.Object3D | null = hit.object;
@@ -170,12 +197,12 @@ export class Floorplan3dComponent implements AfterViewInit, OnDestroy {
         this.selectedFurnitureId = hitId;
         this.draggingFurniture = true;
         if (this.controls) this.controls.enabled = false;
-        this.renderer.domElement.setPointerCapture(e.pointerId);
-        this.buildRoom();
+        this.stage.renderer.domElement.setPointerCapture(e.pointerId);
+        this.buildPlaced();
         this.cdr.markForCheck();
       } else if (this.selectedFurnitureId) {
         this.selectedFurnitureId = null;
-        this.buildRoom();
+        this.buildPlaced();
         this.cdr.markForCheck();
       }
     }
@@ -193,14 +220,16 @@ export class Floorplan3dComponent implements AfterViewInit, OnDestroy {
           const mz = Math.max(1, this.roomLengthFt / 2 - 0.5);
           item.x = Math.max(-mx, Math.min(mx, Math.round(pt.x * 4) / 4));
           item.z = Math.max(-mz, Math.min(mz, Math.round(pt.z * 4) / 4));
-          const mesh = this.roomGroup?.children.find((c: THREE.Object3D) => c.userData['customFurnitureId'] === item.id);
-          mesh?.position.set(item.x, 0, item.z);
+          this.placedGroup?.children.find(c => c.userData['customFurnitureId'] === item.id)?.position.set(item.x, 0, item.z);
+          this.stage?.shadowsChanged();
         }
       }
       return;
     }
 
     if (this.viewMode !== 'WALKTHROUGH' || !this.looking) return;
+    if (this.autoTour && Math.hypot(e.clientX - this.press.x, e.clientY - this.press.y) > 6) this.autoTour = false;
+    if (this.autoTour) return;
     const dx = e.clientX - this.lookPrev.x;
     const dy = e.clientY - this.lookPrev.y;
     this.lookPrev = { x: e.clientX, y: e.clientY };
@@ -210,10 +239,13 @@ export class Floorplan3dComponent implements AfterViewInit, OnDestroy {
     this.camera.rotation.set(this.pitch, this.yaw, 0);
   };
 
-  private readonly onPointerUp = () => {
+  private readonly onPointerUp = (e: PointerEvent) => {
+    const tapped = this.looking && e.type === 'pointerup' && performance.now() - this.press.at < 350 && Math.hypot(e.clientX - this.press.x, e.clientY - this.press.y) < 6;
     this.looking = false;
+    if (tapped && this.viewMode === 'WALKTHROUGH') this.walkTo(e);
     if (this.draggingFurniture) {
       this.draggingFurniture = false;
+      this.buildPlaced(); // people now walk around its new place
       if (this.controls && this.viewMode !== 'WALKTHROUGH') this.controls.enabled = true;
     }
   };
@@ -222,7 +254,7 @@ export class Floorplan3dComponent implements AfterViewInit, OnDestroy {
     setTimeout(() => {
       if (!this.destroyed) {
         this.initThree();
-        void this.loadSample('APARTMENT');
+        this.start();
       }
     }, 0);
   }
@@ -231,15 +263,15 @@ export class Floorplan3dComponent implements AfterViewInit, OnDestroy {
     this.destroyed = true;
     cancelAnimationFrame(this.animId);
     this.resizeObserver?.disconnect();
-    const el = this.renderer?.domElement;
+    const el = this.stage?.renderer.domElement;
     el?.removeEventListener('pointerdown', this.onPointerDown);
     el?.removeEventListener('pointermove', this.onPointerMove);
     el?.removeEventListener('pointerup', this.onPointerUp);
     el?.removeEventListener('pointercancel', this.onPointerUp);
     this.controls?.dispose();
-    disposeObject(this.scene);
-    this.renderer?.dispose();
-    this.renderer?.forceContextLoss();
+    this.underlay?.texture.dispose();
+    this.stage?.dispose();
+    this.library.dispose();
   }
 
   @HostListener('window:paste', ['$event'])
@@ -255,9 +287,9 @@ export class Floorplan3dComponent implements AfterViewInit, OnDestroy {
   onKeyDown(e: KeyboardEvent) {
     if ((e.target as HTMLElement)?.closest('input,textarea,select')) return;
     const key = e.key.toLowerCase();
-    if (this.viewMode === 'WALKTHROUGH' && ['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(key)) {
+    if (this.viewMode === 'WALKTHROUGH' && ['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'shift'].includes(key)) {
       e.preventDefault();
-      this.autoTour = false;
+      if (key !== 'shift') this.autoTour = false;
       this.walkKeys.add(key);
     } else if ((this.viewMode === 'ORBIT' || this.viewMode === 'TOP') && this.selectedFurnitureId) {
       if (key === 'r') {
@@ -282,6 +314,7 @@ export class Floorplan3dComponent implements AfterViewInit, OnDestroy {
 
   async loadSample(preset: InbuiltPresetKey) {
     const design = getInbuiltDesign(preset);
+    this.startNewPlan();
     this.projectName = design.name;
     this.roomWidthFt = design.widthFt;
     this.roomLengthFt = design.lengthFt;
@@ -308,12 +341,6 @@ export class Floorplan3dComponent implements AfterViewInit, OnDestroy {
   setTheme(key: HouseThemeKey) {
     this.themeKey = key;
     this.wallColor = HOUSE_THEMES[key].wall;
-    if (this.scene) {
-      this.scene.background = new THREE.Color(HOUSE_THEMES[key].sky);
-      this.scene.fog = new THREE.FogExp2(HOUSE_THEMES[key].sky, 0.0045);
-      if (this.hemiLight) this.hemiLight.intensity = key === 'NIGHT' ? 0.35 : 0.8;
-      if (this.sunLight) this.sunLight.intensity = key === 'NIGHT' ? 0.45 : 1.05;
-    }
     this.buildRoom();
     this.drawMinimap();
   }
@@ -327,7 +354,7 @@ export class Floorplan3dComponent implements AfterViewInit, OnDestroy {
     if (!this.camera || !this.controls) return;
     if (this.viewMode === 'WALKTHROUGH') {
       this.autoTour = false;
-      this.camera.position.set(cx, 5.2, cz);
+      this.standIn(room);
       this.drawMinimap();
     } else {
       this.controls.target.set(cx, 1.4, cz);
@@ -374,11 +401,10 @@ export class Floorplan3dComponent implements AfterViewInit, OnDestroy {
   }
 
   downloadSnapshot() {
-    if (!this.renderer || !this.scene || !this.camera) return;
-    this.renderer.render(this.scene, this.camera);
+    if (!this.stage) return;
     const link = document.createElement('a');
     link.download = `${(this.projectName || 'floorplan-3d').toLowerCase().replace(/[^a-z0-9]+/g, '-')}.png`;
-    link.href = this.renderer.domElement.toDataURL('image/png');
+    link.href = this.stage.picture();
     link.click();
     this.status = 'Saved 3D PNG snapshot.';
   }
@@ -421,9 +447,10 @@ export class Floorplan3dComponent implements AfterViewInit, OnDestroy {
       const compressed = await compressImageBlob(blob);
       await new Promise(resolve => setTimeout(resolve, 40)); // let the message appear before the heavy work
       if (!await this.convertPicture(compressed.data)) return;
+      this.startNewPlan();
       this.customFurniture = [];
       this.selectedFurnitureId = null;
-      this.floorPlanOpacity = 0.15; // the rooms are furnished in 3D, so the drawn furniture only adds clutter
+      this.floorPlanOpacity = 0; // real floors are shown; the slider brings the drawing back
       this.projectName = (blob instanceof File && blob.name.replace(/\.[^.]*$/, '').slice(0, 160)) || 'My 3D House';
       this.setViewMode('ORBIT');
     } catch (err: any) {
@@ -479,6 +506,7 @@ export class Floorplan3dComponent implements AfterViewInit, OnDestroy {
   }
 
   clearPlan() {
+    this.startNewPlan();
     this.floorPlanImage = '';
     this.uploadedImage = '';
     this.fromPicture = false;
@@ -496,24 +524,16 @@ export class Floorplan3dComponent implements AfterViewInit, OnDestroy {
     const wasSplit = this.viewMode === 'CAD';
     this.viewMode = mode;
     this.walkKeys.clear();
+    this.speed = { forward: 0, strafe: 0 };
     if (mode !== 'WALKTHROUGH') this.autoTour = false;
     this.buildRoom();
     if (!this.camera || !this.controls) return;
 
     if (mode === 'WALKTHROUGH') {
-      this.camera.fov = 68;
+      this.camera.fov = 66;
       this.camera.updateProjectionMatrix();
       this.controls.enabled = false;
-      const start = this.rooms.length ? roomClearArea(this.rooms.reduce((a, b) => (b.areaRatio > a.areaRatio ? b : a))) : { x: 0.1, z: 0.1, width: 0.8, depth: 0.8 };
-      // Stand at one end of the main room and look down its longer side.
-      const sw = start.width * this.roomWidthFt, sd = start.depth * this.roomLengthFt;
-      const sx = (start.x + start.width / 2 - 0.5) * this.roomWidthFt, sz = (start.z + start.depth / 2 - 0.5) * this.roomLengthFt;
-      if (sw > sd) this.camera.position.set(sx + sw * 0.38, 5.2, sz);
-      else this.camera.position.set(sx, 5.2, sz + sd * 0.38);
-      this.yaw = sw > sd ? Math.PI / 2 : 0;
-      this.pitch = -0.04;
-      this.camera.rotation.order = 'YXZ';
-      this.camera.rotation.set(this.pitch, this.yaw, 0);
+      this.standIn(this.rooms.reduce<RoomZone | undefined>((a, b) => (a && a.areaRatio >= b.areaRatio ? a : b), undefined));
     } else {
       this.camera.fov = 45;
       this.camera.updateProjectionMatrix();
@@ -527,16 +547,21 @@ export class Floorplan3dComponent implements AfterViewInit, OnDestroy {
 
   /** Puts the camera far enough back to see the whole house, whatever its size and the shape of the view. */
   private frameHouse() {
+    if (!this.camera || !this.controls) return;
     if (this.viewMode === 'TOP') {
       this.camera.position.set(0, Math.max(this.roomWidthFt, this.roomLengthFt) * 1.25, 0.01);
     } else {
       const el = this.viewportRef.nativeElement;
       const aspect = (el.clientWidth || 4) / (el.clientHeight || 3);
       const reach = Math.max(12, (Math.hypot(this.roomWidthFt, this.roomLengthFt) * 1.06) / Math.min(1, aspect * 0.72));
-      this.camera.position.set(reach * 0.5, reach * 0.66, reach * 0.72);
+      this.camera.position.set(reach * 0.46, reach * 0.72, reach * 0.68);
     }
     this.controls.target.set(0, 0, 0);
     this.controls.update();
+  }
+
+  private drawBlueprint() {
+    return renderDesignBlueprintDataUrl({ widthFt: this.roomWidthFt, lengthFt: this.roomLengthFt, walls: this.walls, openings: this.openings, rooms: this.rooms });
   }
 
   /** Follows every edit made in the 2D editor. */
@@ -546,7 +571,7 @@ export class Floorplan3dComponent implements AfterViewInit, OnDestroy {
     this.rooms = plan.rooms;
     this.uploadedImage = ''; // re-reading the picture would now throw these edits away
     if (!this.fromPicture) {
-      this.floorPlanImage = renderDesignBlueprintDataUrl({ widthFt: this.roomWidthFt, lengthFt: this.roomLengthFt, walls: this.walls, openings: this.openings, rooms: this.rooms });
+      this.floorPlanImage = this.drawBlueprint();
     }
     this.buildRoom();
     this.status = `${this.rooms.length} rooms, ${this.walls.length} walls, ${this.openings.length} doors/windows.`;
@@ -558,40 +583,182 @@ export class Floorplan3dComponent implements AfterViewInit, OnDestroy {
     const sin = Math.sin(this.yaw);
     const cos = Math.cos(this.yaw);
     const { x, z } = walkMove(this.barriers, this.camera.position, -sin * forward + cos * strafe, -cos * forward - sin * strafe);
-    const mx = Math.max(1, this.roomWidthFt / 2 - 0.8);
-    const mz = Math.max(1, this.roomLengthFt / 2 - 0.8);
+    // The garden can be visited too, up to the hedge
+    const mx = this.roomWidthFt / 2 + 18, mz = this.roomLengthFt / 2 + 18;
     this.camera.position.x = Math.max(-mx, Math.min(mx, x));
     this.camera.position.z = Math.max(-mz, Math.min(mz, z));
   }
 
+  /** The nearest place to a point where a person can stand. */
+  private freeSpot(p: PlanPoint): PlanPoint {
+    for (let r = 0; r < 12; r += 0.5) {
+      for (let k = 0, n = Math.max(1, Math.round(r * 8)); k < n; k++) {
+        const a = (k / n) * Math.PI * 2, x = p.x + Math.cos(a) * r, z = p.z + Math.sin(a) * r;
+        if (!hitsWall(this.barriers, x, z, 0.7)) return { x, z };
+      }
+    }
+    return p;
+  }
+
+  /** Stands the visitor in a room, at the spot with the longest view across it. */
+  private standIn(room?: RoomZone) {
+    if (!this.camera) return;
+    const w = this.roomWidthFt, l = this.roomLengthFt, a = room ? roomClearArea(room) : { x: 0.1, z: 0.1, width: 0.8, depth: 0.8 };
+    const middle = { x: (a.x + a.width / 2 - 0.5) * w, z: (a.z + a.depth / 2 - 0.5) * l };
+    // Try places all over the room and keep the one with the widest view of it
+    const tall = [
+      ...walkBarriers(this.walls, this.openings, w, l), ...this.openings.map(o => toFeet(o, w, l)),
+      ...furnitureBarriers(this.layout.filter(i => ['wardrobe', 'fridge', 'bookcase'].includes(i.kind)))
+    ];
+    for (const d of this.house?.doors ?? []) for (const leaf of d.leaves) { // doors nearby stand open
+      const { x, z } = leaf.pivot.position, turn = leaf.closed + leaf.swing, long = d.width / d.leaves.length;
+      tall.push({ x1: x, z1: z, x2: x + Math.cos(turn) * long, z2: z - Math.sin(turn) * long, half: 0.1 });
+    }
+    const x0 = (a.x - 0.5) * w, x1 = x0 + a.width * w, z0 = (a.z - 0.5) * l, z1 = z0 + a.depth * l, pieces = this.layout.filter(i => i.solid && i.room === room);
+    const view = (x: number, z: number, yaw: number) => {
+      const inView = (i: PlacedModel) => {
+        const off = Math.atan2(x - i.x, z - i.z) - yaw;
+        return Math.hypot(i.x - x, i.z - z) > 2 && Math.abs(Math.atan2(Math.sin(off), Math.cos(off))) < 0.65;
+      };
+      let sum = pieces.filter(inView).length * 4, ahead = 0;
+      for (const side of [-0.45, -0.2, 0, 0.2, 0.45]) {
+        let far = 0.5;
+        for (; far < 16; far += 0.5) {
+          const px = x - Math.sin(yaw + side) * far, pz = z - Math.cos(yaw + side) * far;
+          if (px < x0 || px > x1 || pz < z0 || pz > z1 || hitsWall(tall, px, pz, 0)) break;
+        }
+        sum += far;
+        if (!side) ahead = far;
+      }
+      return ahead < 3 ? sum - 12 : sum; // not with the nose against something
+    };
+    let best = { ...this.freeSpot(middle), yaw: 0, value: 0 };
+    const nx = Math.min(9, Math.max(1, Math.round(a.width * w / 1.2))), nz = Math.min(9, Math.max(1, Math.round(a.depth * l / 1.2)));
+    for (let i = 0; i < nx * nz; i++) {
+      const x = (a.x + (a.width * ((i % nx) + 0.5)) / nx - 0.5) * w, z = (a.z + (a.depth * (Math.floor(i / nx) + 0.5)) / nz - 0.5) * l;
+      if (hitsWall(this.barriers, x, z, 0.65)) continue;
+      for (let k = 0; k < 16; k++) {
+        const yaw = (k * Math.PI) / 8, value = view(x, z, yaw);
+        if (value > best.value) best = { x, z, yaw, value };
+      }
+    }
+    this.camera.position.set(best.x, EYE, best.z);
+    this.yaw = best.yaw;
+    this.pitch = -Math.min(0.42, 1.5 / Math.max(3, Math.min(a.width * w, a.depth * l))); // look further down in small rooms
+    this.speed = { forward: 0, strafe: 0 };
+    this.camera.rotation.order = 'YXZ';
+    this.camera.rotation.set(this.pitch, this.yaw, 0);
+    this.settleDoors(true);
+  }
+
+  /** Walks to the clicked spot, around walls and furniture. */
+  private walkTo(e: PointerEvent) {
+    if (!this.stage || !this.camera || !this.roomGroup) return;
+    this.raycaster.setFromCamera(this.getNdc(e), this.camera);
+    const hit = this.raycaster.intersectObject(this.roomGroup, true)[0];
+    if (!hit || hit.distance > 60) return;
+    const target = this.freeSpot({ x: hit.point.x, z: hit.point.z });
+    const route = tourRoute(this.barriers, [{ x: this.camera.position.x, z: this.camera.position.z }, target], this.roomWidthFt, this.roomLengthFt);
+    if (route.length < 2) { this.autoTour = false; return; }
+    this.tour = route;
+    this.tourAt = 0;
+    this.tourOnce = true;
+    this.autoTour = true;
+    this.cdr.markForCheck();
+  }
+
+  get touring() { return this.autoTour && !this.tourOnce; }
+
   toggleAutoTour() {
     if (this.viewMode !== 'WALKTHROUGH') this.setViewMode('WALKTHROUGH');
-    if (this.autoTour) { this.autoTour = false; return; }
-    this.tour = tourRoute(this.barriers, [{ x: this.camera.position.x, z: this.camera.position.z }, ...this.rooms.map(r => this.roomCentre(r))], this.roomWidthFt, this.roomLengthFt);
+    if (!this.camera) return;
+    if (this.touring) { this.autoTour = false; return; }
+    this.tour = tourRoute(this.barriers, [{ x: this.camera.position.x, z: this.camera.position.z }, ...this.rooms.map(r => roomStops(r, this.roomWidthFt, this.roomLengthFt))], this.roomWidthFt, this.roomLengthFt);
     this.tourAt = 0;
+    this.tourOnce = false;
     this.autoTour = this.tour.length > 1;
     if (!this.autoTour) this.status = 'No other room can be reached from here. Add doors in 2D Edit to connect the rooms.';
   }
 
   /** Walks the tour route, turning smoothly towards the path ahead, then returns the same way. */
   private stepTour(dt: number) {
+    if (!this.camera) return;
     const last = this.tour.length - 1;
-    this.tourAt += dt * 7; // route points are half a foot apart
-    if (this.tourAt >= last) { this.tour.reverse(); this.tourAt = 0; }
+    this.tourAt += dt * (this.tourOnce ? 13 : 8); // route points are half a foot apart
+    if (this.tourAt >= last) {
+      if (this.tourOnce) {
+        this.autoTour = false;
+        this.cdr.markForCheck();
+        return;
+      }
+      this.tour.reverse();
+      this.tourAt = 0;
+    }
     const i = Math.floor(this.tourAt), f = this.tourAt - i;
     const a = this.tour[i], b = this.tour[Math.min(last, i + 1)], ahead = this.tour[Math.min(last, i + 7)];
-    this.camera.position.set(a.x + (b.x - a.x) * f, 5.2, a.z + (b.z - a.z) * f);
+    this.camera.position.set(a.x + (b.x - a.x) * f, this.eyeHeight(dt, 4), a.z + (b.z - a.z) * f);
     const dx = ahead.x - this.camera.position.x, dz = ahead.z - this.camera.position.z;
     if (Math.hypot(dx, dz) > 0.4) {
       const turn = Math.atan2(-dx, -dz) - this.yaw;
       this.yaw += Math.atan2(Math.sin(turn), Math.cos(turn)) * Math.min(1, dt * 2.4);
     }
-    this.pitch = -0.06;
+    this.pitch += (-0.07 - this.pitch) * Math.min(1, dt * 3);
     this.camera.rotation.set(this.pitch, this.yaw, 0);
   }
 
+  /** Walks with the keys: speeds up and slows down gently instead of jerking. */
+  private stepKeys(dt: number) {
+    if (!this.camera) return;
+    const held = (...keys: string[]) => (keys.some(k => this.walkKeys.has(k)) ? 1 : 0), pace = held('shift') ? 14 : 7.5;
+    let forward = held('w', 'arrowup') - held('s', 'arrowdown'), strafe = held('d', 'arrowright') - held('a', 'arrowleft');
+    if (forward && strafe) { forward *= Math.SQRT1_2; strafe *= Math.SQRT1_2; }
+    const ease = 1 - Math.exp(-dt * 9);
+    this.speed.forward += (forward * pace - this.speed.forward) * ease;
+    this.speed.strafe += (strafe * pace - this.speed.strafe) * ease;
+    const going = Math.hypot(this.speed.forward, this.speed.strafe);
+    if (going > 0.05) this.walkStep(this.speed.forward * dt, this.speed.strafe * dt);
+    this.camera.position.y = this.eyeHeight(dt, going > 0.05 ? going : 0);
+  }
+
+  /** Eye level with the slight rise and fall of footsteps. */
+  private eyeHeight(dt: number, pace: number): number {
+    const now = this.camera!.position.y;
+    if (pace) { this.stride += dt * pace * 1.25; return now + (EYE + Math.sin(this.stride) * 0.045 - now) * Math.min(1, dt * 14); }
+    return Math.abs(now - EYE) < 0.002 ? EYE : now + (EYE - now) * Math.min(1, dt * 8);
+  }
+
+  /** Doors stand ajar in the open view; in the walkthrough they open for whoever comes near. */
+  private settleDoors(atOnce: boolean, dt = 0) {
+    if (!this.house || !this.camera) return;
+    const walking = this.viewMode === 'WALKTHROUGH';
+    let moved = false, settled = false;
+    for (const d of this.house.doors) {
+      const near = Math.hypot(d.x - this.camera.position.x, d.z - this.camera.position.z) < (d.open > 0.5 ? 6.5 : 5.5);
+      const want = !walking ? 0.72 : near ? 0.97 : 0;
+      if (Math.abs(d.open - want) < 0.001) continue;
+      const next = atOnce || d.open < 0 ? want : d.open + (want - d.open) * Math.min(1, dt * 5);
+      d.open = Math.abs(next - want) < 0.004 ? want : next;
+      settled ||= d.open === want;
+      for (const leaf of d.leaves) leaf.pivot.rotation.y = leaf.closed + leaf.swing * d.open;
+      moved = true;
+    }
+    // Shadows take long to redraw, so they follow once a door has come to rest
+    if (settled) this.stage?.shadowsChanged();
+    else if (moved) this.stage?.changed();
+  }
+
+  private noteRoom() {
+    const p = this.camera!.position, room = roomAt(this.rooms, p.x / this.roomWidthFt + 0.5, p.z / this.roomLengthFt + 0.5) ?? null;
+    if (room === this.currentRoom) return;
+    this.currentRoom = room;
+    this.stage?.lightNear(p.x, p.z);
+    this.cdr.markForCheck();
+  }
+
+  get currentRoomSize() { return this.currentRoom ? this.roomSize(this.currentRoom) : ''; }
+
   roomBadgeColor(kind: RoomZone['kind']): string {
-    return HOUSE_THEMES[this.themeKey].rooms[kind].hex;
+    return ROOM_COLORS[kind];
   }
 
   setRoomKind(room: RoomZone, kind: RoomZone['kind']) {
@@ -623,7 +790,7 @@ export class Floorplan3dComponent implements AfterViewInit, OnDestroy {
     };
     this.customFurniture.push(item);
     this.selectedFurnitureId = item.id;
-    this.buildRoom();
+    this.buildPlaced();
     this.status = `Added ${spec.name}. Drag on floor to move, press R to rotate.`;
   }
 
@@ -631,169 +798,176 @@ export class Floorplan3dComponent implements AfterViewInit, OnDestroy {
     const item = this.selectedFurniture;
     if (!item) return;
     item.rotation = (item.rotation + Math.PI / 4) % (Math.PI * 2);
-    this.buildRoom();
+    this.buildPlaced();
   }
 
   deleteSelectedFurniture() {
     if (!this.selectedFurnitureId) return;
     this.customFurniture = this.customFurniture.filter(f => f.id !== this.selectedFurnitureId);
     this.selectedFurnitureId = null;
-    this.buildRoom();
+    this.buildPlaced();
   }
 
   updateSelectedFurnitureColor(color: string) {
     const item = this.selectedFurniture;
     if (!item) return;
     item.color = color;
-    this.buildRoom();
+    this.buildPlaced();
   }
 
-  saveAndOpenInStudio() {
-    if (!this.floorPlanImage) return;
-    if (!this.auth.currentUser()) {
-      this.router.navigate(['/login']);
+  private get plan(): StudioPlan {
+    return {
+      name: this.projectName, widthFt: this.roomWidthFt, lengthFt: this.roomLengthFt, ceilingFt: this.ceilingHeightFt,
+      theme: this.themeKey, wallColor: this.wallColor, autoFurnish: this.autoFurnish,
+      image: this.floorPlanImage, fromPicture: this.fromPicture, imageOpacity: this.floorPlanOpacity,
+      walls: this.walls, openings: this.openings, rooms: this.rooms, furniture: this.customFurniture
+    };
+  }
+
+  /** From here on, saving makes a new design instead of changing the one that was open. */
+  private startNewPlan() {
+    this.opened = undefined;
+    this.conflict = false;
+    this.saving = false;
+    this.planNumber++;
+    this.location.replaceState('/floorplan-3d');
+  }
+
+  /** Shows a design from the account, or one kept while its owner was logging in. */
+  private showDesign(design: DesignProject) {
+    const plan = designToPlan(design);
+    this.startNewPlan();
+    this.opened = design;
+    if (design.id) this.location.replaceState('/floorplan-3d', `designId=${encodeURIComponent(design.id)}`);
+    this.projectName = plan.name;
+    this.roomWidthFt = plan.widthFt;
+    this.roomLengthFt = plan.lengthFt;
+    this.ceilingHeightFt = plan.ceilingFt;
+    this.themeKey = plan.theme;
+    this.wallColor = plan.wallColor;
+    this.autoFurnish = plan.autoFurnish;
+    this.walls = plan.walls;
+    this.openings = plan.openings;
+    this.rooms = plan.rooms;
+    this.customFurniture = plan.furniture;
+    this.selectedFurnitureId = null;
+    this.uploadedImage = '';
+    this.fromPicture = plan.fromPicture;
+    this.floorPlanImage = plan.image || this.drawBlueprint();
+    this.floorPlanOpacity = plan.imageOpacity;
+    this.error = '';
+    this.setViewMode('ORBIT');
+    this.status = isOlderDesign(design)
+      ? `Opened ${plan.name}. It was saved before doors, windows and room names were kept: add them in 2D Edit, then save again.`
+      : `Opened ${plan.name} (${this.rooms.length} rooms, ${this.openings.length} doors/windows).`;
+    this.cdr.markForCheck();
+  }
+
+  /** Decides what the studio starts with: a plan waiting to be saved, the design in the link, or a sample. */
+  private start() {
+    const designId = this.route.snapshot.queryParamMap.get('designId');
+    const draft = takeDraft(designId), user = this.auth.isLoggedIn() ? this.auth.currentUser() : null;
+    if (draft && (!draft.userId || !user || draft.userId === user.id)) {
+      this.showDesign(draft);
+      if (user) this.save(); // saving is what they logged in for
+      else this.status = 'Your plan is still here. Log in to save it.';
       return;
     }
-    this.saving = true;
-    this.error = '';
-
-    const placedFurniture: PlacedFurniture[] = this.autoFurnish
-      ? this.rooms.filter(room => room.kind !== 'hall').map((room, idx) => {
-          const area = roomClearArea(room);
-          const cx = (area.x + area.width / 2) * 100;
-          const cy = (area.z + area.depth / 2) * 100;
-          const map: Record<Exclude<RoomZone['kind'], 'hall'>, { id: string; name: string; cat: string; w: number; h: number }> = {
-            living: { id: 'sofa-1', name: 'Sofa Lounge', cat: 'Living Room', w: 6, h: 3 },
-            bedroom: { id: 'bed-1', name: 'Queen Bed', cat: 'Bedroom', w: 5.5, h: 6.5 },
-            kitchen: { id: 'table-1', name: 'Dining Table', cat: 'Kitchen', w: 5, h: 3.5 },
-            study: { id: 'desk-1', name: 'Work Desk', cat: 'Office', w: 4.5, h: 2.5 },
-            bath: { id: 'decor-1', name: 'Bath Vanity', cat: 'Bathroom', w: 3.5, h: 2 }
-          };
-          const spec = map[room.kind as Exclude<RoomZone['kind'], 'hall'>];
-          return {
-            instanceId: `auto-${idx}-${Date.now()}`,
-            furnitureId: spec.id,
-            name: spec.name,
-            category: spec.cat,
-            x: cx,
-            y: cy,
-            width: Math.min(spec.w, Math.max(1.5, area.width * this.roomWidthFt * 0.6)),
-            height: Math.min(spec.h, Math.max(1.5, area.depth * this.roomLengthFt * 0.6)),
-            rotation: 0,
-            color: this.roomBadgeColor(room.kind),
-            viewMode: 'TOP_DOWN'
-          };
-        })
-      : [];
-
-    for (const cf of this.customFurniture) {
-      const spec = this.furniturePalette.find(p => p.kind === cf.kind);
-      placedFurniture.push({
-        instanceId: cf.id,
-        furnitureId: spec?.studioId || 'decor-1',
-        name: cf.name,
-        category: spec?.category || 'Decor',
-        x: (cf.x / this.roomWidthFt + 0.5) * 100,
-        y: (cf.z / this.roomLengthFt + 0.5) * 100,
-        width: cf.widthFt,
-        height: cf.depthFt,
-        rotation: Math.round((cf.rotation * 180) / Math.PI),
-        color: cf.color,
-        viewMode: 'TOP_DOWN'
-      });
+    void this.loadSample('APARTMENT');
+    if (!designId) return;
+    if (!user) {
+      this.router.navigate(['/login'], { queryParams: { returnUrl: `/floorplan-3d?designId=${encodeURIComponent(designId)}` } });
+      return;
     }
-
-    this.designService.saveDesign({
-      name: this.projectName.trim() || 'Colorful 3D House',
-      roomWidth: this.roomWidthFt,
-      roomHeight: this.roomLengthFt,
-      ceilingHeight: this.ceilingHeightFt,
-      roomShape: 'RECTANGLE',
-      wallColor: this.wallColor,
-      floorColor: '#E2D4C3',
-      floorTexture: 'WOOD',
-      floorPlanImage: this.floorPlanImage,
-      floorPlanOpacity: this.floorPlanOpacity,
-      floorPlanWalls: this.walls,
-      placedFurniture
-    }).subscribe({
-      next: () => {
-        this.saving = false;
-        this.status = 'Design saved to your account!';
-        this.cdr.markForCheck();
-      },
+    const plan = this.planNumber;
+    this.status = 'Opening your design…';
+    this.designService.getDesignById(designId).subscribe({
+      next: design => { if (!this.destroyed && plan === this.planNumber) this.showDesign(design); },
       error: err => {
-        this.saving = false;
-        this.error = err?.error?.message || 'Could not save design.';
+        if (this.destroyed || plan !== this.planNumber) return;
+        this.status = '';
+        this.error = err?.status === 404 ? 'This design was not found in your account.' : 'Could not open this design. Go back to Saved designs and try again.';
         this.cdr.markForCheck();
       }
     });
   }
 
+  /** Keeps the plan in this tab and asks the visitor to log in; `start` picks it up again. */
+  private logInToSave(design: DesignProject) {
+    if (!keepDraft(design)) {
+      this.error = 'You are logged out, and this browser has no room to keep the plan while you log in. Export a PNG before leaving this page.';
+      return;
+    }
+    const returnUrl = '/floorplan-3d' + (design.id ? `?designId=${encodeURIComponent(design.id)}` : '');
+    this.router.navigate(['/login'], { queryParams: { returnUrl } });
+  }
+
+  /** Saves changes to the open design, or a new design when there is none. */
+  save(asCopy = false) {
+    if (!this.floorPlanImage || this.saving) return;
+    if (asCopy) {
+      this.projectName = `${this.projectName.trim().slice(0, 153)} (copy)`;
+      this.forgetIdentity();
+    }
+    // Our own drawing also shows room types and size, which may have changed since it was made
+    if (!this.fromPicture) this.floorPlanImage = this.drawBlueprint();
+    const design = planToDesign(this.plan, this.layout, this.opened);
+    if (!this.auth.isLoggedIn()) { this.logInToSave(design); return; }
+    this.saving = true;
+    this.conflict = false;
+    this.error = '';
+    const plan = this.planNumber;
+    this.designService.saveDesign(design).subscribe({
+      next: saved => {
+        if (this.destroyed || plan !== this.planNumber) return; // another plan is open by now
+        this.saving = false;
+        this.opened = saved;
+        this.location.replaceState('/floorplan-3d', `designId=${encodeURIComponent(saved.id!)}`);
+        this.status = design.id ? 'Changes saved to your account.' : 'Design saved to your account. You can reopen it from Saved designs.';
+        this.cdr.markForCheck();
+      },
+      error: err => {
+        if (this.destroyed || plan !== this.planNumber) return;
+        this.saving = false;
+        this.status = '';
+        if (err?.status === 401) this.logInToSave(design);
+        else if (err?.status === 404 && design.id) { this.forgetIdentity(); this.save(); return; } // deleted meanwhile: keep the work as a new design
+        else if (err?.status === 409) {
+          this.conflict = true;
+          this.error = 'This design was changed in another window. Save yours as a copy, or open it again from Saved designs.';
+        } else this.error = err?.error?.message || 'Could not save design. Keep this page open and try again.';
+        this.cdr.markForCheck();
+      }
+    });
+  }
+
+  private forgetIdentity() {
+    if (this.opened) this.opened = { ...this.opened, id: undefined, version: undefined };
+  }
+
   private initThree() {
     const container = this.viewportRef?.nativeElement;
     if (!container) return;
-    const w = container.clientWidth || 800;
-    const h = container.clientHeight || 600;
-    const theme = HOUSE_THEMES[this.themeKey];
-
-    this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(theme.sky);
-    this.scene.fog = new THREE.FogExp2(theme.sky, 0.0045);
-
-    this.camera = new THREE.PerspectiveCamera(45, w / h, 0.1, 1000);
-    this.renderer = new THREE.WebGLRenderer({ antialias: true });
-    this.renderer.setSize(w, h);
-    this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.06;
-    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    container.innerHTML = '';
-    container.appendChild(this.renderer.domElement);
-
-    this.controls = new OrbitControls(this.camera, this.renderer.domElement);
+    this.stage = new Stage(container);
+    this.camera = this.stage.camera;
+    const el = this.stage.renderer.domElement;
+    this.controls = new OrbitControls(this.camera, el);
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.07;
-    this.controls.maxPolarAngle = Math.PI / 2 - 0.04;
-
-    this.hemiLight = new THREE.HemisphereLight(0xffffff, 0xfde68a, 0.8);
-    this.scene.add(this.hemiLight);
-
-    this.sunLight = new THREE.DirectionalLight(0xfffbeb, 1.05);
-    this.sunLight.position.set(22, 36, 20);
-    this.sunLight.castShadow = true;
-    this.sunLight.shadow.mapSize.set(2048, 2048);
-    this.sunLight.shadow.camera.left = -35;
-    this.sunLight.shadow.camera.right = 35;
-    this.sunLight.shadow.camera.top = 35;
-    this.sunLight.shadow.camera.bottom = -35;
-    this.sunLight.shadow.camera.near = 4;
-    this.sunLight.shadow.camera.far = 95;
-    this.sunLight.shadow.bias = -0.0004;
-    this.sunLight.shadow.normalBias = 0.03;
-    this.scene.add(this.sunLight);
-
-    const fillLight = new THREE.DirectionalLight(0xe0f2fe, 0.32);
-    fillLight.position.set(-20, 18, -16);
-    this.scene.add(fillLight);
+    this.controls.maxPolarAngle = Math.PI / 2 - 0.06;
+    this.controls.minDistance = 6;
+    this.controls.maxDistance = 150;
 
     this.buildRoom();
     this.setViewMode('ORBIT');
 
-    const el = this.renderer.domElement;
     el.addEventListener('pointerdown', this.onPointerDown);
     el.addEventListener('pointermove', this.onPointerMove);
     el.addEventListener('pointerup', this.onPointerUp);
     el.addEventListener('pointercancel', this.onPointerUp);
 
     this.resizeObserver = new ResizeObserver(() => {
-      const cw = container.clientWidth, ch = container.clientHeight;
-      if (!cw || !ch || this.destroyed) return;
-      this.camera.aspect = cw / ch;
-      this.camera.updateProjectionMatrix();
-      this.renderer.setSize(cw, ch);
+      if (container.clientWidth && container.clientHeight && !this.destroyed) this.stage?.resize();
     });
     this.resizeObserver.observe(container);
 
@@ -801,155 +975,116 @@ export class Floorplan3dComponent implements AfterViewInit, OnDestroy {
     const tick = () => {
       this.animId = requestAnimationFrame(tick);
       const now = performance.now();
-      const dt = Math.min(0.05, (now - last) / 1000);
+      const real = (now - last) / 1000, dt = Math.min(0.05, real);
       last = now;
+      if (document.hidden || !this.stage) return;
 
-      if (this.viewMode === 'WALKTHROUGH') {
-        if (this.autoTour) {
-          this.stepTour(dt);
-        } else {
-          const speed = 11 * dt;
-          let f = 0, s = 0;
-          if (this.walkKeys.has('w') || this.walkKeys.has('arrowup')) f += speed;
-          if (this.walkKeys.has('s') || this.walkKeys.has('arrowdown')) f -= speed;
-          if (this.walkKeys.has('d') || this.walkKeys.has('arrowright')) s += speed;
-          if (this.walkKeys.has('a') || this.walkKeys.has('arrowleft')) s -= speed;
-          if (f || s) this.walkStep(f, s);
-        }
-        this.drawMinimap();
+      const walking = this.viewMode === 'WALKTHROUGH';
+      if (walking) {
+        if (this.autoTour) this.stepTour(dt);
+        else this.stepKeys(dt);
+        this.noteRoom();
       } else {
-        this.controls.update();
+        this.controls?.update();
       }
-      if (!document.hidden) this.renderer.render(this.scene, this.camera);
+      this.settleDoors(false, dt);
+      if (this.stage.frame(real) && walking) this.drawMinimap();
     };
     tick();
   }
 
+  /** Rebuilds the whole house from the plan. */
   buildRoom() {
-    if (!this.scene) return;
-    if (this.roomGroup) disposeObject(this.roomGroup);
-    this.roomGroup = new THREE.Group();
+    if (!this.stage) return;
+    disposeObject(this.roomGroup);
+    for (const tag of [...this.stage.tags.children]) disposeObject(tag);
 
-    const theme = HOUSE_THEMES[this.themeKey];
-    const w = this.roomWidthFt;
-    const l = this.roomLengthFt;
-    const h = (this.viewMode === 'ORBIT' || this.viewMode === 'CAD') && this.dollhouseCutaway ? Math.min(this.ceilingHeightFt, 5.4) : this.ceilingHeightFt;
-    const isNight = this.themeKey === 'NIGHT';
-    this.barriers = walkBarriers(this.walls, this.openings, w, l);
+    const theme = HOUSE_THEMES[this.themeKey], w = this.roomWidthFt, l = this.roomLengthFt, inside = this.viewMode === 'WALKTHROUGH';
+    const cutaway = this.viewMode === 'TOP' || (!inside && this.dollhouseCutaway);
+    const height = cutaway ? Math.min(this.ceilingHeightFt, CUT) : this.ceilingHeightFt;
+    const group = (this.roomGroup = new THREE.Group());
 
-    addExteriorSite(w, l, theme.lawn, this.roomGroup);
-
-    // Main wood-plank floor slab
-    const mainFloorTex = createPlankFloorTexture(theme.floor, Math.max(3, Math.round(w / 5)), Math.max(3, Math.round(l / 5)));
-    const floor = new THREE.Mesh(
-      new THREE.PlaneGeometry(w, l),
-      new THREE.MeshStandardMaterial({ map: mainFloorTex, roughness: 0.62 })
+    this.house = buildHouse(
+      { walls: this.walls, openings: this.openings, rooms: this.rooms, widthFt: w, lengthFt: l },
+      theme.house, this.library,
+      { height, roofed: inside, showOpenings: this.showOpenings, curtains: this.autoFurnish, night: theme.night, wallColor: this.wallColor }
     );
-    floor.rotation.x = -Math.PI / 2;
-    floor.receiveShadow = true;
-    this.roomGroup.add(floor);
+    group.add(this.house.group, buildGarden(this.house.outline, this.house.doors, w, l, theme.garden, this.library));
 
-    // Colorful textured room zones + detailed furniture + floating room labels
-    for (const room of this.rooms) {
-      const palette = theme.rooms[room.kind];
-      const area = roomClearArea(room);
-      const { x: rx, z: rz } = this.roomCentre(room);
-      const isTiled = room.kind === 'kitchen' || room.kind === 'bath';
-      const roomTex = isTiled ? createTileFloorTexture(palette.floor, 1 / 3, 1 / 3) : createPlankFloorTexture(palette.floor, 1 / 4, 1 / 4);
+    this.layout = this.autoFurnish ? furnishRooms(this.walls, this.openings, this.rooms, w, l) : [];
+    const batch = new Batch(), maker = new FurnitureMaker(this.library, theme.furnishing);
+    this.layout.forEach((item, seed) => {
+      batch.at(item.x, item.z, item.turn);
+      maker.build(batch, { kind: item.kind, w: item.w, d: item.d, top: height, night: theme.night, windows: item.windows, seed });
+    });
+    group.add(batch.build());
 
-      // The floor follows the room's real outline, in feet
-      const outline = room.outline ?? [
-        { x: room.x, z: room.z }, { x: room.x + room.width, z: room.z },
-        { x: room.x + room.width, z: room.z + room.depth }, { x: room.x, z: room.z + room.depth }
-      ];
-      const shape = new THREE.Shape(outline.map(p => new THREE.Vector2((p.x - 0.5) * w, (0.5 - p.z) * l)));
-      const zoneMesh = new THREE.Mesh(
-        new THREE.ShapeGeometry(shape),
-        new THREE.MeshStandardMaterial({ map: roomTex, roughness: isTiled ? 0.38 : 0.68 })
-      );
-      zoneMesh.rotation.x = -Math.PI / 2;
-      zoneMesh.position.y = 0.012;
-      zoneMesh.receiveShadow = true;
-      this.roomGroup.add(zoneMesh);
-
-      if (this.autoFurnish) {
-        addDetailedRoomFurniture(room, w, l, palette, isNight, this.roomGroup);
-      }
-
-      if (this.showLabels && this.viewMode !== 'WALKTHROUGH' && area.width * w > 3.5 && area.depth * l > 3.5) {
-        const labelSprite = createRoomLabelSprite(room.label, this.roomSize(room), palette.hex);
-        labelSprite.position.set(rx, h + 1.25, rz);
-        this.roomGroup.add(labelSprite);
+    if (this.showLabels && !inside) {
+      for (const room of this.rooms) {
+        const area = roomClearArea(room), { x, z } = this.roomCentre(room);
+        if (area.width * w <= 3.5 || area.depth * l <= 3.5) continue;
+        const tag = createRoomLabelSprite(room.label, this.roomSize(room), ROOM_COLORS[room.kind]);
+        tag.position.set(x, height + 0.9, z);
+        this.stage.tags.add(tag);
       }
     }
+    this.addUnderlay(group);
 
-    // Blueprint underlay
-    if (this.floorPlanImage && this.floorPlanOpacity > 0.02) {
-      const tex = new THREE.TextureLoader().load(this.floorPlanImage);
-      tex.colorSpace = THREE.SRGBColorSpace;
-      const underlay = new THREE.Mesh(
-        new THREE.PlaneGeometry(w, l),
-        new THREE.MeshBasicMaterial({ map: tex, transparent: true, opacity: this.floorPlanOpacity, depthWrite: false })
-      );
-      underlay.rotation.x = -Math.PI / 2;
-      underlay.position.y = 0.022;
-      this.roomGroup.add(underlay);
+    this.stage.setTheme(theme);
+    this.stage.setHouse(this.house, inside);
+    this.stage.scene.add(group);
+    this.currentRoom = null;
+    this.buildPlaced();
+    this.settleDoors(true);
+  }
+
+  /** The original drawing, laid over the floor. */
+  private addUnderlay(group: THREE.Group) {
+    if (!this.floorPlanImage || this.floorPlanOpacity < 0.02) return;
+    if (this.underlay?.image !== this.floorPlanImage) {
+      this.underlay?.texture.dispose();
+      const texture = new THREE.TextureLoader().load(this.floorPlanImage, () => this.stage?.changed());
+      texture.colorSpace = THREE.SRGBColorSpace;
+      this.underlay = { image: this.floorPlanImage, texture };
     }
+    const sheet = new THREE.Mesh(
+      new THREE.PlaneGeometry(this.roomWidthFt, this.roomLengthFt),
+      new THREE.MeshBasicMaterial({ map: this.underlay.texture, transparent: true, opacity: this.floorPlanOpacity, depthWrite: false })
+    );
+    sheet.rotation.x = -Math.PI / 2;
+    sheet.position.y = 0.08;
+    group.add(sheet);
+  }
 
-    // Extruded walls with baseboards, top trim, and real door and window cutouts
-    const wallMat = new THREE.MeshStandardMaterial({ color: parseInt(this.wallColor.replace('#', '0x'), 16), roughness: 0.7 });
-    const capMat = new THREE.MeshStandardMaterial({ color: theme.trim, roughness: 0.42 });
-    const baseMat = new THREE.MeshStandardMaterial({ color: theme.baseboard, roughness: 0.55 });
-    const minDim = Math.min(w, l);
-
-    const wallSegments = this.showOpenings ? splitWallsAtOpenings(this.walls, this.openings, w, l) : this.walls;
-
-    for (const wall of wallSegments) {
-      const wx1 = (wall.x1 - 0.5) * w;
-      const wz1 = (wall.z1 - 0.5) * l;
-      const wx2 = (wall.x2 - 0.5) * w;
-      const wz2 = (wall.z2 - 0.5) * l;
-      const len = Math.hypot(wx2 - wx1, wz2 - wz1);
-      if (len < 0.2) continue;
-      const thick = Math.max(0.32, wall.thickness * minDim);
-      const angle = -Math.atan2(wz2 - wz1, wx2 - wx1);
-      const cx = (wx1 + wx2) / 2;
-      const cz = (wz1 + wz2) / 2;
-
-      const box = new THREE.Mesh(new THREE.BoxGeometry(len, h, thick), wallMat);
-      box.position.set(cx, h / 2, cz);
-      box.rotation.y = angle;
-      box.castShadow = true;
-      box.receiveShadow = true;
-      this.roomGroup.add(box);
-
-      const baseboard = new THREE.Mesh(new THREE.BoxGeometry(len, 0.24, thick + 0.06), baseMat);
-      baseboard.position.set(cx, 0.12, cz);
-      baseboard.rotation.y = angle;
-      this.roomGroup.add(baseboard);
-
-      const cap = new THREE.Mesh(new THREE.BoxGeometry(len, 0.14, thick + 0.08), capMat);
-      cap.position.set(cx, h + 0.07, cz);
-      cap.rotation.y = angle;
-      this.roomGroup.add(cap);
-    }
-
-    // 3D Doors & Windows
-    if (this.showOpenings) {
-      const showSwing = this.viewMode !== 'WALKTHROUGH';
-      for (const op of this.openings) {
-        const opGroup = buildOpening3D(op, w, l, h, wallMat, capMat, baseMat, showSwing);
-        if (opGroup) this.roomGroup.add(opGroup);
-      }
-    }
-
-    // User-placed interactive furniture (Sofa, TV, Bed, etc.)
+  /** Rebuilds only the pieces people placed themselves, and what the visitor bumps into. */
+  private buildPlaced() {
+    if (!this.stage) return;
+    disposeObject(this.placedGroup);
+    const theme = HOUSE_THEMES[this.themeKey], group = (this.placedGroup = new THREE.Group()), maker = new FurnitureMaker(this.library, theme.furnishing);
+    const top = this.viewMode === 'WALKTHROUGH' || !this.dollhouseCutaway ? this.ceilingHeightFt : Math.min(this.ceilingHeightFt, CUT);
     for (const item of this.customFurniture) {
-      const isSelected = this.viewMode !== 'WALKTHROUGH' && item.id === this.selectedFurnitureId;
-      this.roomGroup.add(buildStandaloneFurniture3D(item, isSelected, isNight));
+      const b = new Batch();
+      maker.build(b, { kind: CUSTOM_MODELS[item.kind], w: item.widthFt, d: item.depthFt, color: parseInt(item.color.slice(1), 16), top, night: theme.night });
+      const piece = b.build();
+      piece.position.set(item.x, 0, item.z);
+      piece.rotation.y = item.rotation;
+      piece.userData['customFurnitureId'] = item.id;
+      if (this.viewMode !== 'WALKTHROUGH' && item.id === this.selectedFurnitureId) {
+        const r = Math.hypot(item.widthFt, item.depthFt) * 0.54;
+        const ring = new THREE.Mesh(new THREE.RingGeometry(r, r + 0.14, 64), new THREE.MeshBasicMaterial({ color: 0x0ea5e9, side: THREE.DoubleSide, transparent: true, opacity: 0.9 }));
+        ring.rotation.x = -Math.PI / 2;
+        ring.position.y = 0.09;
+        piece.add(ring);
+      }
+      group.add(piece);
     }
-
-    this.scene.add(this.roomGroup);
+    this.stage.scene.add(group);
+    this.barriers = [
+      ...walkBarriers(this.walls, this.openings, this.roomWidthFt, this.roomLengthFt),
+      ...furnitureBarriers(this.layout.filter(i => i.solid)),
+      ...furnitureBarriers(this.customFurniture.map(i => ({ x: i.x, z: i.z, turn: i.rotation, w: i.widthFt, d: i.depthFt })))
+    ];
+    this.stage.shadowsChanged();
   }
 
   private drawMinimap() {
@@ -961,12 +1096,11 @@ export class Floorplan3dComponent implements AfterViewInit, OnDestroy {
     const mw = canvas.width;
     const mh = Math.round(Math.max(70, Math.min(230, (mw * this.roomLengthFt) / this.roomWidthFt)));
     if (canvas.height !== mh) canvas.height = mh;
-    const theme = HOUSE_THEMES[this.themeKey];
     ctx.fillStyle = '#0f172a';
     ctx.fillRect(0, 0, mw, mh);
 
     for (const room of this.rooms) {
-      ctx.fillStyle = theme.rooms[room.kind].hex + '55';
+      ctx.fillStyle = ROOM_COLORS[room.kind] + '55';
       ctx.beginPath();
       if (room.outline) room.outline.forEach((p, i) => (i ? ctx.lineTo(p.x * mw, p.z * mh) : ctx.moveTo(p.x * mw, p.z * mh)));
       else ctx.rect(room.x * mw, room.z * mh, room.width * mw, room.depth * mh);
@@ -976,7 +1110,7 @@ export class Floorplan3dComponent implements AfterViewInit, OnDestroy {
         ctx.fillStyle = 'rgba(248, 250, 252, 0.85)';
         ctx.font = '600 9px Inter, system-ui, sans-serif';
         ctx.textAlign = 'center';
-        ctx.fillText(room.label.split(' ')[0], (area.x + area.width / 2) * mw, (area.z + area.depth / 2) * mh + 3);
+        ctx.fillText(room.label.split(' ')[0], (area.x + area.width / 2) * mw, (area.z + area.depth / 2) * mh + 3, area.width * mw - 4);
       }
     }
 

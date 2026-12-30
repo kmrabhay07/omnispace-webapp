@@ -1,3 +1,4 @@
+import type { FloorPlanOpening, RoomZone } from '../utils/plan-geometry';
 import { PlacedFurniture } from './furniture-item.model';
 
 export interface FloorPlanWall {
@@ -29,6 +30,13 @@ export interface DesignProject {
   floorPlanImage?: string;
   floorPlanOpacity?: number;
   floorPlanWalls?: FloorPlanWall[];
+  floorPlanOpenings?: FloorPlanOpening[];
+  floorPlanRooms?: RoomZone[];
+  /** The plan image is a picture the user uploaded, not a drawing made from the walls. */
+  floorPlanFromPicture?: boolean;
+  /** Interior style; missing on designs saved before doors, windows and rooms were kept. */
+  houseTheme?: string;
+  autoFurnish?: boolean;
   createdAt?: string;
   updatedAt?: string;
 }

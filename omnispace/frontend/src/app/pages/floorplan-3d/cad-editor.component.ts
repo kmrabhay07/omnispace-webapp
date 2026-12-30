@@ -14,7 +14,9 @@ import {
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { FloorPlanWall } from '../../core/models/design-project.model';
-import { detectRooms, FloorPlanOpening, RoomZone, roomClearArea } from '../../core/utils/plan-geometry';
+import { detectRooms, FloorPlanOpening, RoomZone } from '../../core/utils/plan-geometry';
+import { drawPlan, PAPER } from './plan-drawing';
+import { furnishRooms, PlacedModel } from './scene/room-layout';
 
 type CadTool = 'SELECT' | 'WALL' | 'RECT' | 'DOOR' | 'WINDOW' | 'ERASE';
 
@@ -72,6 +74,9 @@ export interface CadPlan {
           <label class="cad-toggle" *ngIf="traceImage" title="Show the uploaded plan behind the drawing">
             <input type="checkbox" [(ngModel)]="showTrace" (ngModelChange)="draw()"> Picture
           </label>
+          <label class="cad-toggle" title="Show furniture symbols in the drawing">
+            <input type="checkbox" [(ngModel)]="showFurniture" (ngModelChange)="draw()"> Furniture
+          </label>
           <button type="button" (click)="clearAll()" [disabled]="!walls.length && !openings.length" title="Clear CAD Canvas">
             <i class="fa-solid fa-trash"></i> Clear
           </button>
@@ -94,6 +99,9 @@ export interface CadPlan {
         </button>
         <button type="button" *ngIf="selected.type === 'opening'" (click)="swapOpening()">
           Make it a {{ openings[selected.index].kind === 'door' ? 'window' : 'door' }}
+        </button>
+        <button type="button" *ngIf="selected.type === 'opening' && openings[selected.index].kind === 'door'" (click)="flipDoor()" title="Try the next way to hang this door">
+          <i class="fa-solid fa-repeat"></i> Flip swing
         </button>
         <button type="button" class="danger" (click)="deleteSelected()" title="Delete (Del)">Delete</button>
       </div>
@@ -243,7 +251,7 @@ export interface CadPlan {
       border-radius: 6px;
       cursor: crosshair;
       box-shadow: 0 16px 40px rgba(0, 0, 0, 0.5);
-      background: #0b1120;
+      background: #fdfcf9;
     }
     .cad-statusbar {
       display: flex;
@@ -290,6 +298,8 @@ export class CadEditorComponent implements AfterViewInit, OnChanges, OnDestroy {
   selected: Selection | null = null;
   lengthInput = 0;
   showTrace = true;
+  showFurniture = true;
+  private furniture?: PlacedModel[];
   private trace?: HTMLImageElement;
   private lastSent?: CadPlan;
   private drag: { from: Pt; end: 0 | 1 | 2; moved: boolean } & PlanState | null = null;
@@ -317,6 +327,7 @@ export class CadEditorComponent implements AfterViewInit, OnChanges, OnDestroy {
     } else if (changes['initialRooms']) {
       this.rooms = this.initialRooms;
     }
+    this.furniture = undefined; // room types and the plan size matter too
     if (this.selected) this.lengthInput = this.selectedLength();
     this.resizeCanvas();
   }
@@ -337,6 +348,7 @@ export class CadEditorComponent implements AfterViewInit, OnChanges, OnDestroy {
     this.walls = (this.initialWalls || []).map(w => ({ ...w }));
     this.openings = (this.initialOpenings || []).map(o => ({ ...o }));
     this.rooms = this.initialRooms || [];
+    this.furniture = undefined;
   }
 
   get hint(): string {
@@ -352,6 +364,7 @@ export class CadEditorComponent implements AfterViewInit, OnChanges, OnDestroy {
   /** Publishes the edited plan with freshly detected rooms. */
   private commit() {
     this.rooms = detectRooms(this.walls, this.openings, this.widthFt, this.lengthFt, this.rooms.length ? this.rooms : this.initialRooms);
+    this.furniture = undefined;
     this.lastSent = { walls: this.walls.map(w => ({ ...w })), openings: this.openings.map(o => ({ ...o })), rooms: this.rooms };
     this.planChange.emit(this.lastSent);
     this.draw();
@@ -738,6 +751,15 @@ export class CadEditorComponent implements AfterViewInit, OnChanges, OnDestroy {
     this.commit();
   }
 
+  /** Goes through the four ways a door can be hung. */
+  flipDoor() {
+    const item = this.selectedItem as FloorPlanOpening | undefined;
+    if (!item) return;
+    this.pushHistory();
+    item.flip = ((item.flip ?? 0) + 1) % 4;
+    this.commit();
+  }
+
   deleteSelected() {
     if (!this.selected) return;
     this.pushHistory();
@@ -755,7 +777,7 @@ export class CadEditorComponent implements AfterViewInit, OnChanges, OnDestroy {
     const cw = canvas.width;
     const ch = canvas.height;
 
-    ctx.fillStyle = '#0b1120';
+    ctx.fillStyle = PAPER;
     ctx.fillRect(0, 0, cw, ch);
 
     if (this.trace && this.showTrace) {
@@ -768,7 +790,7 @@ export class CadEditorComponent implements AfterViewInit, OnChanges, OnDestroy {
     const pxPerFtX = cw / this.widthFt;
     const pxPerFtZ = ch / this.lengthFt;
     for (let x = 0; x <= this.widthFt; x++) {
-      ctx.strokeStyle = x % 5 === 0 ? 'rgba(56, 189, 248, 0.22)' : 'rgba(148, 163, 184, 0.08)';
+      ctx.strokeStyle = x % 5 === 0 ? 'rgba(71, 85, 105, 0.17)' : 'rgba(71, 85, 105, 0.07)';
       ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.moveTo(x * pxPerFtX, 0);
@@ -776,7 +798,7 @@ export class CadEditorComponent implements AfterViewInit, OnChanges, OnDestroy {
       ctx.stroke();
     }
     for (let z = 0; z <= this.lengthFt; z++) {
-      ctx.strokeStyle = z % 5 === 0 ? 'rgba(56, 189, 248, 0.22)' : 'rgba(148, 163, 184, 0.08)';
+      ctx.strokeStyle = z % 5 === 0 ? 'rgba(71, 85, 105, 0.17)' : 'rgba(71, 85, 105, 0.07)';
       ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.moveTo(0, z * pxPerFtZ);
@@ -784,60 +806,49 @@ export class CadEditorComponent implements AfterViewInit, OnChanges, OnDestroy {
       ctx.stroke();
     }
 
-    for (const room of this.rooms) {
-      ctx.fillStyle = 'rgba(56, 189, 248, 0.10)';
-      ctx.beginPath();
-      if (room.outline) room.outline.forEach((p, i) => (i ? ctx.lineTo(p.x * cw, p.z * ch) : ctx.moveTo(p.x * cw, p.z * ch)));
-      else ctx.rect(room.x * cw, room.z * ch, room.width * cw, room.depth * ch);
-      ctx.fill();
-      const area = roomClearArea(room);
-      if (area.width * cw < 48 || area.depth * ch < 26) continue;
-      const tx = (area.x + area.width / 2) * cw, ty = (area.z + area.depth / 2) * ch;
-      ctx.textAlign = 'center';
-      ctx.fillStyle = '#e2e8f0';
-      ctx.font = '600 12px Inter, system-ui, sans-serif';
-      ctx.fillText(room.label, tx, ty, area.width * cw - 6);
-      ctx.fillStyle = '#94a3b8';
-      ctx.font = '11px Inter, system-ui, sans-serif';
-      ctx.fillText(`${Math.round(room.areaRatio * this.widthFt * this.lengthFt)} sq ft`, tx, ty + 14);
-    }
+    const plan = { walls: this.walls, openings: this.openings, rooms: this.rooms, widthFt: this.widthFt, lengthFt: this.lengthFt };
+    const dragging = !!this.drag?.moved, traced = !!this.trace && this.showTrace;
+    if (this.showFurniture && !dragging) this.furniture ??= furnishRooms(this.walls, this.openings, this.rooms, this.widthFt, this.lengthFt);
+    drawPlan(ctx, cw, ch, { ...plan, furniture: this.showFurniture && !dragging && !traced ? this.furniture : undefined }, { floors: traced || dragging ? 0.35 : 1 });
 
-    // Walls + dimension labels
+    // Lengths, beside each wall
     for (const [i, w] of this.walls.entries()) {
       const isSelected = this.selected?.type === 'wall' && this.selected.index === i;
-      const x1 = w.x1 * cw;
-      const y1 = w.z1 * ch;
-      const x2 = w.x2 * cw;
-      const y2 = w.z2 * ch;
-      ctx.strokeStyle = isSelected ? '#f472b6' : '#f8fafc';
-      ctx.lineWidth = Math.max(4, w.thickness * Math.min(cw, ch));
-      ctx.lineCap = 'butt';
-      ctx.beginPath();
-      ctx.moveTo(x1, y1);
-      ctx.lineTo(x2, y2);
-      ctx.stroke();
-
-      const lenFt = Math.hypot((w.x2 - w.x1) * this.widthFt, (w.z2 - w.z1) * this.lengthFt);
-      if (isSelected || lenFt * pxPerFtX >= 60) {
-        ctx.fillStyle = '#38bdf8';
-        ctx.font = '600 11px monospace';
-        ctx.textAlign = 'center';
-        ctx.fillText(`${lenFt.toFixed(1)}'`, (x1 + x2) / 2, (y1 + y2) / 2 - 8);
+      const x1 = w.x1 * cw, y1 = w.z1 * ch, x2 = w.x2 * cw, y2 = w.z2 * ch, half = Math.max(3, (w.thickness * Math.min(cw, ch)) / 2);
+      if (isSelected) {
+        ctx.strokeStyle = '#0284c7';
+        ctx.lineWidth = half * 2;
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.stroke();
       }
+      const lenFt = Math.hypot((w.x2 - w.x1) * this.widthFt, (w.z2 - w.z1) * this.lengthFt);
+      if (!isSelected && lenFt * pxPerFtX < 46) continue;
+      let angle = Math.atan2(y2 - y1, x2 - x1);
+      if (angle > Math.PI / 2 - 0.01) angle -= Math.PI;
+      if (angle < -Math.PI / 2 - 0.01) angle += Math.PI;
+      ctx.save();
+      ctx.translate((x1 + x2) / 2, (y1 + y2) / 2);
+      ctx.rotate(angle);
+      ctx.font = `${isSelected ? 700 : 600} 11px Inter, system-ui, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = 4;
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.9)';
+      ctx.strokeText(`${lenFt.toFixed(1)}'`, 0, -half - 5);
+      ctx.fillStyle = '#0369a1';
+      ctx.fillText(`${lenFt.toFixed(1)}'`, 0, -half - 5);
+      ctx.restore();
     }
 
-    // Doors & Windows
-    for (const [i, op] of this.openings.entries()) {
-      const isSelected = this.selected?.type === 'opening' && this.selected.index === i;
-      const x1 = op.x1 * cw;
-      const y1 = op.z1 * ch;
-      const x2 = op.x2 * cw;
-      const y2 = op.z2 * ch;
-      ctx.strokeStyle = isSelected ? '#f472b6' : op.kind === 'door' ? '#f59e0b' : '#38bdf8';
+    const chosen = this.selected?.type === 'opening' ? this.openings[this.selected.index] : undefined;
+    if (chosen) {
+      ctx.strokeStyle = 'rgba(2, 132, 199, 0.75)';
       ctx.lineWidth = 7;
       ctx.beginPath();
-      ctx.moveTo(x1, y1);
-      ctx.lineTo(x2, y2);
+      ctx.moveTo(chosen.x1 * cw, chosen.z1 * ch);
+      ctx.lineTo(chosen.x2 * cw, chosen.z2 * ch);
       ctx.stroke();
     }
 
@@ -845,7 +856,7 @@ export class CadEditorComponent implements AfterViewInit, OnChanges, OnDestroy {
     const picked = this.selectedItem;
     if (picked) {
       ctx.fillStyle = '#fff';
-      ctx.strokeStyle = '#db2777';
+      ctx.strokeStyle = '#0284c7';
       ctx.lineWidth = 2;
       for (const [x, z] of [[picked.x1, picked.z1], [picked.x2, picked.z2]]) {
         ctx.beginPath();
@@ -862,14 +873,14 @@ export class CadEditorComponent implements AfterViewInit, OnChanges, OnDestroy {
       const ex = (this.cursorFt.x / this.widthFt) * cw;
       const ey = (this.cursorFt.z / this.lengthFt) * ch;
 
-      ctx.strokeStyle = '#f472b6';
+      ctx.strokeStyle = '#db2777';
       ctx.lineWidth = 3;
       ctx.setLineDash([6, 4]);
       if (this.tool === 'RECT') {
         ctx.strokeRect(Math.min(sx, ex), Math.min(sy, ey), Math.abs(ex - sx), Math.abs(ey - sy));
         const rw = Math.abs(this.cursorFt.x - this.activeStart.x).toFixed(1);
         const rd = Math.abs(this.cursorFt.z - this.activeStart.z).toFixed(1);
-        ctx.fillStyle = '#f472b6';
+        ctx.fillStyle = '#db2777';
         ctx.font = 'bold 12px monospace';
         ctx.fillText(`${rw}' × ${rd}'`, (sx + ex) / 2, Math.min(sy, ey) - 8);
       } else {
@@ -878,7 +889,7 @@ export class CadEditorComponent implements AfterViewInit, OnChanges, OnDestroy {
         ctx.lineTo(ex, ey);
         ctx.stroke();
         const len = Math.hypot(this.cursorFt.x - this.activeStart.x, this.cursorFt.z - this.activeStart.z).toFixed(1);
-        ctx.fillStyle = '#f472b6';
+        ctx.fillStyle = '#db2777';
         ctx.font = 'bold 12px monospace';
         ctx.fillText(`${len}'`, (sx + ex) / 2, (sy + ey) / 2 - 10);
       }
@@ -890,7 +901,7 @@ export class CadEditorComponent implements AfterViewInit, OnChanges, OnDestroy {
     // CAD Crosshair
     const cx = (this.cursorFt.x / this.widthFt) * cw;
     const cy = (this.cursorFt.z / this.lengthFt) * ch;
-    ctx.strokeStyle = 'rgba(56, 189, 248, 0.35)';
+    ctx.strokeStyle = 'rgba(2, 132, 199, 0.45)';
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(cx, 0);

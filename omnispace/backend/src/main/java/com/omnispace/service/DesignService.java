@@ -26,6 +26,8 @@ public class DesignService {
         ImageData.validate(input.getRoomPhoto());
         ImageData.validate(input.getFloorPlanImage());
         if (input.getFloorPlanWalls() == null) input.setFloorPlanWalls(new ArrayList<>());
+        if (input.getFloorPlanOpenings() == null) input.setFloorPlanOpenings(new ArrayList<>());
+        if (input.getFloorPlanRooms() == null) input.setFloorPlanRooms(new ArrayList<>());
         if (input.getPlacedFurniture() == null) input.setPlacedFurniture(new ArrayList<>());
         long photos = input.getPlacedFurniture().stream().filter(p -> p.getImageData() != null && !p.getImageData().isEmpty()).count();
         if (photos > 5) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Use at most five furniture photos");

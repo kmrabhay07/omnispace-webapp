@@ -24,7 +24,7 @@
       <button type="button" class="fp3d-btn" [disabled]="!floorPlanImage" (click)="downloadSnapshot()" title="Download 3D PNG snapshot">
         <i class="fa-solid fa-camera"></i> Export PNG
       </button>
-      <button type="button" class="fp3d-btn primary" [disabled]="!floorPlanImage || saving" (click)="saveAndOpenInStudio()">
+      <button type="button" class="fp3d-btn primary" [disabled]="!floorPlanImage || saving" (click)="save()">
         <i class="fa-solid fa-bookmark"></i> {{ saving ? 'Saving…' : 'Save Design' }}
       </button>
     </div>
@@ -34,7 +34,7 @@
     <aside class="fp3d-sidebar">
       <div class="fp3d-intro">
         <span>2D FLOOR PLAN TO 3D HOUSE</span>
-        <h2>Colorful 3D Walkthrough</h2>
+        <h2>Realistic 3D Home &amp; Walkthrough</h2>
         <p>Upload, drop, press <strong>Ctrl+V</strong> to paste a 2D plan, or pick a sample below.</p>
       </div>
 
@@ -67,10 +67,13 @@
       </button>
 
       <p class="fp3d-error" *ngIf="error" role="alert">{{ error }}</p>
+      <button type="button" class="fp3d-btn" *ngIf="conflict" [disabled]="saving" (click)="save(true)">
+        <i class="fa-solid fa-copy"></i> Save as a copy
+      </button>
       <p class="fp3d-status" *ngIf="status && !error">{{ status }}</p>
 
       <div class="fp3d-themes">
-        <span>Color palette</span>
+        <span>Interior style</span>
         <div class="fp3d-theme-grid">
           <button
             type="button"
@@ -198,9 +201,12 @@
           </div>
         </div>
         <div class="fp3d-hud-info">
-          <span><strong>Walkthrough:</strong> WASD / Arrows · Drag to look 360°</span>
-          <button type="button" [class.active]="autoTour" (click)="toggleAutoTour()">
-            {{ autoTour ? 'Pause Auto-Tour' : 'Start Auto-Tour' }}
+          <span>
+            <strong>{{ currentRoom?.label || 'Outside' }}</strong> {{ currentRoomSize }}<br>
+            Click a spot to walk there · Drag to look · WASD / arrows, Shift to hurry
+          </span>
+          <button type="button" [class.active]="touring" (click)="toggleAutoTour()">
+            {{ touring ? 'Pause Auto-Tour' : 'Start Auto-Tour' }}
           </button>
         </div>
       </div>

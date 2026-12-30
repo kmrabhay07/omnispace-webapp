@@ -10,7 +10,8 @@ export function disposeObject(root: THREE.Object3D | undefined): void {
     if (mesh.geometry) geometries.add(mesh.geometry);
     const items = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
     for (const material of items) {
-      if (!material) continue;
+      // Materials from a shared library outlive the objects that use them.
+      if (!material || material.userData?.['shared']) continue;
       materials.add(material);
       for (const value of Object.values(material)) if (value instanceof THREE.Texture) textures.add(value);
     }

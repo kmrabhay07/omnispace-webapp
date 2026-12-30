@@ -27,6 +27,8 @@ export interface FloorPlanOpening {
   z2: number;
   kind: 'door' | 'window';
   thickness: number;
+  /** Door swing chosen by the user: bit 1 hangs it on the other jamb, bit 2 opens it the other way. */
+  flip?: number;
 }
 
 export const ROOM_LABELS: Record<RoomKind, string> = {
@@ -424,8 +426,19 @@ export function walkMove(lines: WallLine[], from: PlanPoint, dx: number, dz: num
   return { x, z };
 }
 
-/** A walkable route that visits each stop it can reach through the doors, nearest first. */
-export function tourRoute(lines: WallLine[], stops: PlanPoint[], widthFt: number, lengthFt: number): PlanPoint[] {
+/** Places to stop in a room, best first: its middle, then ever further from it. */
+export function roomStops(room: RoomZone, widthFt: number, lengthFt: number): PlanPoint[] {
+  const a = roomClearArea(room), w = a.width * widthFt, l = a.depth * lengthFt, cx = (a.x + a.width / 2 - 0.5) * widthFt, cz = (a.z + a.depth / 2 - 0.5) * lengthFt;
+  const points: PlanPoint[] = [];
+  for (let x = -Math.floor(w / 2); x <= w / 2; x++) for (let z = -Math.floor(l / 2); z <= l / 2; z++) points.push({ x: cx + x, z: cz + z });
+  return points.sort((p, q) => Math.hypot(p.x - cx, p.z - cz) - Math.hypot(q.x - cx, q.z - cz));
+}
+
+/**
+ * A walkable route that visits each stop it can reach through the doors, nearest first.
+ * A stop may be a list of alternatives; the first one that can be reached is used.
+ */
+export function tourRoute(lines: WallLine[], stops: (PlanPoint | PlanPoint[])[], widthFt: number, lengthFt: number): PlanPoint[] {
   if (!stops.length) return [];
   const res = 2, cols = Math.ceil(widthFt * res), rows = Math.ceil(lengthFt * res);
   const px = (i: number) => ((i % cols) + 0.5) / res - widthFt / 2, pz = (i: number) => (Math.floor(i / cols) + 0.5) / res - lengthFt / 2;
@@ -433,8 +446,14 @@ export function tourRoute(lines: WallLine[], stops: PlanPoint[], widthFt: number
   for (let i = 0; i < blocked.length; i++) blocked[i] = hitsWall(lines, px(i), pz(i), 0.5) ? 1 : 0;
   const cell = (p: PlanPoint) => clamp(Math.floor((p.z + lengthFt / 2) * res), 0, rows - 1) * cols + clamp(Math.floor((p.x + widthFt / 2) * res), 0, cols - 1);
 
-  let at = cell(stops[0]);
-  const left = new Set(stops.slice(1).map(cell).filter(c => !blocked[c]));
+  let at = cell([stops[0]].flat()[0]);
+  const reached = new Uint8Array(blocked.length), open = [at];
+  reached[at] = 1;
+  for (let q = 0; q < open.length; q++) {
+    const i = open[q], c = i % cols;
+    for (const n of [c > 0 ? i - 1 : -1, c < cols - 1 ? i + 1 : -1, i - cols, i + cols]) if (n >= 0 && n < blocked.length && !blocked[n] && !reached[n]) { reached[n] = 1; open.push(n); }
+  }
+  const left = new Set(stops.slice(1).map(s => [s].flat().map(cell).find(c => reached[c] && !blocked[c]) ?? -1).filter(c => c >= 0));
   const route = [at];
   while (left.size) {
     const from = new Int32Array(blocked.length).fill(-1);
@@ -461,4 +480,105 @@ export function tourRoute(lines: WallLine[], stops: PlanPoint[], widthFt: number
     const near = pts.slice(Math.max(0, i - 2), i + 3);
     return { x: near.reduce((s, p) => s + p.x, 0) / near.length, z: near.reduce((s, p) => s + p.z, 0) / near.length };
   });
+}
+
+type Segment = { x1: number; z1: number; x2: number; z2: number; thickness: number };
+
+/** Any wall-like segment in feet, centred on the origin (the 3D scene's space). */
+export const toFeet = (s: Segment, widthFt: number, lengthFt: number): WallLine => ({
+  x1: (s.x1 - 0.5) * widthFt, z1: (s.z1 - 0.5) * lengthFt, x2: (s.x2 - 0.5) * widthFt, z2: (s.z2 - 0.5) * lengthFt,
+  half: wallThicknessFt(s.thickness, widthFt, lengthFt) / 2
+});
+
+/** Lengthens wall ends that meet another wall, so corners close instead of leaving a notch. */
+export function joinWallEnds(pieces: WallLine[], all: WallLine[]): WallLine[] {
+  return pieces.map(p => {
+    const len = Math.hypot(p.x2 - p.x1, p.z2 - p.z1);
+    if (len < 0.01) return p;
+    const ux = (p.x2 - p.x1) / len, uz = (p.z2 - p.z1) / len;
+    const reach = (x: number, z: number, dx: number, dz: number) => {
+      let best = 0;
+      for (const o of all) {
+        const ol = Math.hypot(o.x2 - o.x1, o.z2 - o.z1) || 1, ox = (o.x2 - o.x1) / ol, oz = (o.z2 - o.z1) / ol;
+        const cross = dx * oz - dz * ox;
+        if (Math.abs(cross) < 0.5) continue; // runs the same way
+        const along = ((o.x1 - x) * oz - (o.z1 - z) * ox) / cross; // distance to the other wall's centre line
+        const at = (x + dx * along - o.x1) * ox + (z + dz * along - o.z1) * oz;
+        if (Math.abs(along) > o.half + 0.4 || at < -p.half - 0.4 || at > ol + p.half + 0.4) continue;
+        best = Math.max(best, along + o.half - 0.01);
+      }
+      return best;
+    };
+    const a = reach(p.x1, p.z1, -ux, -uz), b = reach(p.x2, p.z2, ux, uz);
+    return { ...p, x1: p.x1 - ux * a, z1: p.z1 - uz * a, x2: p.x2 + ux * b, z2: p.z2 + uz * b };
+  });
+}
+
+export const roomAt = (rooms: RoomZone[], x: number, z: number) => rooms.find(r => pointInRoom(r, x, z));
+
+export interface DoorSwing {
+  /** Which end of the opening carries the hinges. */
+  hinge: 0 | 1;
+  /** Direction the door opens to, as a unit vector. */
+  nx: number;
+  nz: number;
+  /** The room on each side of the door: where it opens to, and behind it. Undefined means outdoors. */
+  into?: RoomZone;
+  from?: RoomZone;
+}
+
+/** Doors open into the smaller room, and hang on the side where they fold back against a wall. */
+export function doorSwing(op: FloorPlanOpening, lines: WallLine[], rooms: RoomZone[], widthFt: number, lengthFt: number): DoorSwing {
+  const o = toFeet(op, widthFt, lengthFt);
+  const len = Math.hypot(o.x2 - o.x1, o.z2 - o.z1) || 1, ux = (o.x2 - o.x1) / len, uz = (o.z2 - o.z1) / len;
+  const mx = (o.x1 + o.x2) / 2, mz = (o.z1 + o.z2) / 2, off = o.half + 0.6;
+  const at = (s: number) => roomAt(rooms, (mx - uz * off * s) / widthFt + 0.5, (mz + ux * off * s) / lengthFt + 0.5);
+  const a = at(1), b = at(-1);
+  let side = !b ? 1 : !a ? -1 : a.areaRatio <= b.areaRatio ? 1 : -1;
+  if ((op.flip ?? 0) & 2) side = -side;
+  const nx = -uz * side, nz = ux * side;
+  const free = (x: number, z: number, d: number) => {
+    let far = 0.3;
+    while (far < 9 && !hitsWall(lines, x + nx * 1.4 + ux * d * far, z + nz * 1.4 + uz * d * far, 0)) far += 0.3;
+    return far;
+  };
+  let hinge: 0 | 1 = free(o.x1, o.z1, -1) <= free(o.x2, o.z2, 1) ? 0 : 1;
+  if ((op.flip ?? 0) & 1) hinge = hinge ? 0 : 1;
+  return { hinge, nx, nz, into: side > 0 ? a : b, from: side > 0 ? b : a };
+}
+
+/** Outline of the whole house including its walls, as fractions of the plan. Falls back to the walls' bounding box. */
+export function houseOutline(walls: FloorPlanWall[], openings: FloorPlanOpening[], widthFt: number, lengthFt: number): PlanPoint[] {
+  if (!walls.length) return [];
+  const half = Math.max(...walls.map(w => wallThicknessFt(w.thickness, widthFt, lengthFt))) / 2;
+  const xs = walls.flatMap(w => [w.x1, w.x2]), zs = walls.flatMap(w => [w.z1, w.z2]);
+  const x0 = Math.min(...xs) - half / widthFt, x1 = Math.max(...xs) + half / widthFt;
+  const z0 = Math.min(...zs) - half / lengthFt, z1 = Math.max(...zs) + half / lengthFt;
+  const box = [{ x: x0, z: z0 }, { x: x1, z: z0 }, { x: x1, z: z1 }, { x: x0, z: z1 }];
+
+  const res = Math.min(6, 480 / Math.max(widthFt, lengthFt)), pad = Math.ceil(2 * res), off = pad / res;
+  const cols = Math.ceil(widthFt * res) + pad * 2, rows = Math.ceil(lengthFt * res) + pad * 2;
+  const g: Grid = { cols, rows, res, solid: new Uint8Array(cols * rows) };
+  const lines = walls.map(w => toFeet(w, widthFt, lengthFt));
+  const cx = widthFt / 2 + off, cz = lengthFt / 2 + off;
+  for (const w of joinWallEnds(lines, lines)) stampSegment(g, w.x1 + cx, w.z1 + cz, w.x2 + cx, w.z2 + cz, Math.max(w.half, 0.75 / res));
+  for (const o of openings) {
+    const f = toFeet(o, widthFt, lengthFt);
+    stampSegment(g, f.x1 + cx, f.z1 + cz, f.x2 + cx, f.z2 + cz, Math.max(f.half, 0.75 / res));
+  }
+  for (const gap of facingGaps(walls, widthFt, lengthFt, Math.min(11, Math.max(widthFt, lengthFt) * 0.3))) {
+    stampSegment(g, gap.x1 + off, gap.z1 + off, gap.x2 + off, gap.z2 + off, half);
+  }
+  const label = new Int16Array(cols * rows).fill(1);
+  const queue = [0];
+  label[0] = 0;
+  for (let q = 0; q < queue.length; q++) {
+    const i = queue[q], c = i % cols;
+    for (const n of [c > 0 ? i - 1 : -1, c < cols - 1 ? i + 1 : -1, i - cols, i + cols]) {
+      if (n >= 0 && n < label.length && label[n] && !g.solid[n]) { label[n] = 0; queue.push(n); }
+    }
+  }
+  const outline = traceOutline(label, cols, rows, 1).map(p => ({ x: (p.x / res - off) / widthFt, z: (p.z / res - off) / lengthFt }));
+  // Walls that do not close leave only their own thin shape: treat the plan as a box then.
+  return outline.length >= 3 && Math.abs(polygonArea(outline)) > (x1 - x0) * (z1 - z0) * 0.35 ? outline : box;
 }

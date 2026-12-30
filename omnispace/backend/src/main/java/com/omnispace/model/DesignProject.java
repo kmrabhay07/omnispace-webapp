@@ -28,6 +28,12 @@ public class DesignProject {
     @Size(max = 700000) private String floorPlanImage;
     @DecimalMin("0") @DecimalMax("1") private Double floorPlanOpacity;
     @Size(max = 300) @Valid private List<@NotNull FloorPlanWall> floorPlanWalls = new ArrayList<>();
+    @Size(max = 300) @Valid private List<@NotNull FloorPlanOpening> floorPlanOpenings = new ArrayList<>();
+    @Size(max = 60) @Valid private List<@NotNull FloorPlanRoom> floorPlanRooms = new ArrayList<>();
+    /** The plan image is a picture the user uploaded, not a drawing made from the walls. */
+    private Boolean floorPlanFromPicture;
+    @Pattern(regexp = "NATURAL|MEDITERRANEAN|NORDIC|NIGHT") private String houseTheme;
+    private Boolean autoFurnish;
     @Size(max = 100) @Valid private List<@NotNull PlacedFurniture> placedFurniture = new ArrayList<>();
     private Instant createdAt;
     private Instant updatedAt;
@@ -39,6 +45,42 @@ public class DesignProject {
         @NotNull @DecimalMin("0") @DecimalMax("1") private Double z2;
         @NotNull @DecimalMin("0.002") @DecimalMax("0.2") private Double thickness;
     }
+    /** A door or window; positions are fractions of the plan, as for walls. */
+    @Data
+    public static class FloorPlanOpening {
+        @NotNull @DecimalMin("0") @DecimalMax("1") private Double x1;
+        @NotNull @DecimalMin("0") @DecimalMax("1") private Double z1;
+        @NotNull @DecimalMin("0") @DecimalMax("1") private Double x2;
+        @NotNull @DecimalMin("0") @DecimalMax("1") private Double z2;
+        @NotNull @Pattern(regexp = "door|window") private String kind;
+        @NotNull @DecimalMin("0") @DecimalMax("0.5") private Double thickness;
+        @Min(0) @Max(3) private Integer flip;
+    }
+    @Data
+    public static class FloorPlanRoom {
+        @NotNull private Integer id;
+        @NotNull @Size(max = 160) private String label;
+        @NotNull @DecimalMin("0") @DecimalMax("1") private Double x;
+        @NotNull @DecimalMin("0") @DecimalMax("1") private Double z;
+        @NotNull @DecimalMin("0") @DecimalMax("1") private Double width;
+        @NotNull @DecimalMin("0") @DecimalMax("1") private Double depth;
+        @NotNull @DecimalMin("0") @DecimalMax("1") private Double areaRatio;
+        @NotNull @Pattern(regexp = "living|bedroom|kitchen|bath|study|hall") private String kind;
+        @Size(max = 1000) @Valid private List<@NotNull PlanPoint> outline;
+        @Valid private ClearArea clear;
+    }
+    @Data
+    public static class PlanPoint {
+        @NotNull @DecimalMin("0") @DecimalMax("1") private Double x;
+        @NotNull @DecimalMin("0") @DecimalMax("1") private Double z;
+    }
+    @Data
+    public static class ClearArea {
+        @NotNull @DecimalMin("0") @DecimalMax("1") private Double x;
+        @NotNull @DecimalMin("0") @DecimalMax("1") private Double z;
+        @NotNull @DecimalMin("0") @DecimalMax("1") private Double width;
+        @NotNull @DecimalMin("0") @DecimalMax("1") private Double depth;
+    }
     @Data
     public static class PlacedFurniture {
         private Boolean locked;
@@ -47,6 +89,8 @@ public class DesignProject {
         @NotBlank @Size(max = 100) private String furnitureId;
         @NotBlank @Size(max = 160) private String name;
         @Size(max = 50) private String category;
+        /** Which 3D model the 2D to 3D studio draws for this item. */
+        @Size(max = 30) private String modelKind;
         @NotNull @DecimalMin("0") @DecimalMax("100") private Double x;
         @NotNull @DecimalMin("0") @DecimalMax("100") private Double y;
         @NotNull @DecimalMin("0.1") @DecimalMax("100") private Double width;

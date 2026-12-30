@@ -18,6 +18,8 @@ export interface PlacedFurniture {
   furnitureId: string;
   name: string;
   category: string;
+  /** Which 3D model the 2D to 3D studio draws for this item. */
+  modelKind?: string;
   x: number;
   y: number;
   width: number;

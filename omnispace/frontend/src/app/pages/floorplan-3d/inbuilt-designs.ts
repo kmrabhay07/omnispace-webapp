@@ -1,5 +1,7 @@
 import { FloorPlanWall } from '../../core/models/design-project.model';
-import { FloorPlanOpening, roomClearArea, RoomZone } from '../../core/utils/plan-geometry';
+import { FloorPlanOpening, RoomZone } from '../../core/utils/plan-geometry';
+import { drawPlan, PAPER, PlanSheet } from './plan-drawing';
+import { furnishRooms } from './scene/room-layout';
 
 export type InbuiltPresetKey = 'APARTMENT' | 'VILLA' | 'STUDIO' | 'THREE_BHK';
 
@@ -54,7 +56,7 @@ const RAW_DESIGNS: Record<InbuiltPresetKey, InbuiltDesign> = {
       { kind: 'door', x1: 0.52, z1: 0.20, x2: 0.52, z2: 0.30, thickness: T },
       { kind: 'door', x1: 0.52, z1: 0.575, x2: 0.52, z2: 0.665, thickness: T },
       { kind: 'door', x1: 0.52, z1: 0.78, x2: 0.52, z2: 0.87, thickness: T },
-      { kind: 'door', x1: 0.79, z1: 0.48, x2: 0.87, z2: 0.48, thickness: T },
+      { kind: 'door', x1: 0.79, z1: 0.48, x2: 0.87, z2: 0.48, thickness: T, flip: 2 }, // opens into the larger room
       // Panoramic windows
       { kind: 'window', x1: 0.18, z1: 0.04, x2: 0.38, z2: 0.04, thickness: T },
       { kind: 'window', x1: 0.66, z1: 0.04, x2: 0.84, z2: 0.04, thickness: T },
@@ -81,9 +83,9 @@ const RAW_DESIGNS: Record<InbuiltPresetKey, InbuiltDesign> = {
     widthFt: 44,
     lengthFt: 32,
     walls: [
-      // Outer perimeter (grand front entrance gap 0.46..0.54 at z = 0.04)
-      { x1: 0.04, z1: 0.04, x2: 0.46, z2: 0.04, thickness: T },
-      { x1: 0.54, z1: 0.04, x2: 0.96, z2: 0.04, thickness: T },
+      // Outer perimeter (grand front entrance gap 0.40..0.48 at z = 0.04)
+      { x1: 0.04, z1: 0.04, x2: 0.40, z2: 0.04, thickness: T },
+      { x1: 0.48, z1: 0.04, x2: 0.96, z2: 0.04, thickness: T },
       { x1: 0.04, z1: 0.04, x2: 0.04, z2: 0.96, thickness: T },
       { x1: 0.96, z1: 0.04, x2: 0.96, z2: 0.96, thickness: T },
       { x1: 0.04, z1: 0.96, x2: 0.96, z2: 0.96, thickness: T },
@@ -107,7 +109,7 @@ const RAW_DESIGNS: Record<InbuiltPresetKey, InbuiltDesign> = {
       { x1: 0.42, z1: 0.72, x2: 0.60, z2: 0.72, thickness: T }
     ],
     openings: [
-      { kind: 'door', x1: 0.46, z1: 0.04, x2: 0.54, z2: 0.04, thickness: T },
+      { kind: 'door', x1: 0.40, z1: 0.04, x2: 0.48, z2: 0.04, thickness: T },
       { kind: 'door', x1: 0.18, z1: 0.50, x2: 0.27, z2: 0.50, thickness: T },
       { kind: 'door', x1: 0.48, z1: 0.50, x2: 0.55, z2: 0.50, thickness: T },
       { kind: 'door', x1: 0.74, z1: 0.50, x2: 0.83, z2: 0.50, thickness: T },
@@ -232,68 +234,16 @@ export function getInbuiltDesign(key: InbuiltPresetKey): InbuiltDesign {
   return RAW_DESIGNS[key];
 }
 
-export function renderDesignBlueprintDataUrl(design: Pick<InbuiltDesign, 'widthFt' | 'lengthFt' | 'walls' | 'openings' | 'rooms'>): string {
+/** The plan as a picture: the thumbnail, the underlay in 3D and the image saved with the design. */
+export function renderDesignBlueprintDataUrl(design: PlanSheet): string {
   const canvas = document.createElement('canvas');
-  canvas.width = 960;
-  canvas.height = Math.round((960 * design.lengthFt) / Math.max(1, design.widthFt));
+  canvas.width = 1200;
+  canvas.height = Math.round((1200 * design.lengthFt) / Math.max(1, design.widthFt));
   const ctx = canvas.getContext('2d');
   if (!ctx) return '';
-
-  const w = canvas.width;
-  const h = canvas.height;
-  ctx.fillStyle = '#ffffff';
-  ctx.fillRect(0, 0, w, h);
-
-  // Subtle architectural grid
-  ctx.strokeStyle = '#f1f5f9';
-  ctx.lineWidth = 1;
-  for (let x = 0; x < w; x += 32) {
-    ctx.beginPath();
-    ctx.moveTo(x, 0);
-    ctx.lineTo(x, h);
-    ctx.stroke();
-  }
-  for (let y = 0; y < h; y += 32) {
-    ctx.beginPath();
-    ctx.moveTo(0, y);
-    ctx.lineTo(w, y);
-    ctx.stroke();
-  }
-
-  // Room labels & dimensions
-  for (const r of design.rooms) {
-    const area = roomClearArea(r);
-    const cx = (area.x + area.width / 2) * w;
-    const cy = (area.z + area.depth / 2) * h;
-    ctx.fillStyle = '#475569';
-    ctx.font = 'bold 16px Inter, system-ui, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText(r.label.toUpperCase(), cx, cy);
-    ctx.fillStyle = '#94a3b8';
-    ctx.font = '600 12px Inter, system-ui, sans-serif';
-    ctx.fillText(`${Math.round(r.width * design.widthFt)}' × ${Math.round(r.depth * design.lengthFt)}'`, cx, cy + 18);
-  }
-
-  // Walls
-  ctx.strokeStyle = '#0f172a';
-  ctx.lineWidth = 10;
-  ctx.lineCap = 'square';
-  for (const wall of design.walls) {
-    ctx.beginPath();
-    ctx.moveTo(wall.x1 * w, wall.z1 * h);
-    ctx.lineTo(wall.x2 * w, wall.z2 * h);
-    ctx.stroke();
-  }
-
-  // Doors & Windows
-  for (const op of design.openings) {
-    ctx.strokeStyle = op.kind === 'door' ? '#f59e0b' : '#38bdf8';
-    ctx.lineWidth = 6;
-    ctx.beginPath();
-    ctx.moveTo(op.x1 * w, op.z1 * h);
-    ctx.lineTo(op.x2 * w, op.z2 * h);
-    ctx.stroke();
-  }
-
+  ctx.fillStyle = PAPER;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  const furniture = design.furniture ?? furnishRooms(design.walls, design.openings, design.rooms, design.widthFt, design.lengthFt);
+  drawPlan(ctx, canvas.width, canvas.height, { ...design, furniture });
   return canvas.toDataURL('image/png');
 }

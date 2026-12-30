@@ -17,7 +17,12 @@ A property marketplace and interior design studio built with Angular 22, Three.j
 - Upload, drop or paste a flat floor plan (JPG, PNG, WebP). Walls, doors, windows and rooms are read in the browser (`plan-vectorizer.ts`): solid, outlined or slanted walls, light or dark sheets, with lettering and drawn furniture ignored. Photos taken at an angle and very dense multi-flat drawings are not supported.
 - Size is estimated from door widths and room types from size and shape. Both are guesses: correct them with the plan size fields, or select a wall, type its real length and choose "Scale whole plan to this".
 - 2D Edit + 3D shows both side by side; every edit updates the 3D house. Walls, doors and windows can be moved, resized and deleted, with undo/redo.
-- Walkthrough stops at walls and passes through doors; the auto-tour visits every room it can reach.
+- The 3D house is built from procedural materials (`floorplan-3d/scene/`, no downloads): timber, tile, stone and fabric surfaces, sun shadows, contact shadows, curtains, ceilings and a garden. Four interior styles, one of them in the evening.
+- Rooms are furnished by `scene/room-layout.ts`: pieces stand against walls and never block a door or the way between two doors. The 2D drawing shows the same furniture as symbols.
+- 2D Edit draws door swings; select a door and choose "Flip swing" to hang it another way.
+- Walkthrough: click a spot to walk there, drag to look, WASD/arrows to move, Shift to hurry. Walls and furniture stop you, doors open as you come near, and the garden can be visited. The auto-tour visits every room it can reach.
+- Save Design stores the whole plan: walls, doors and windows, room names and types, style, and placed furniture. "Open 2D to 3D" in Saved designs brings it back, and saving again updates the same design. Logged-out visitors keep their plan while they log in.
+- Picture quality adapts to the computer: slower ones leave out contact shadows while the view moves and add them when it rests.
 - Saving stores walls, picture and furniture. Doors, windows and room names are not stored yet, and saved plans do not reopen in this studio.
 
 ## Studio precision editing
