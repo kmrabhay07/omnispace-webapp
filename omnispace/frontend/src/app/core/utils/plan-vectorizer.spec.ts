@@ -15,6 +15,16 @@ class Sheet {
     }
     return this;
   }
+  /** A rectangle or disc in colour. */
+  paint(x0: number, y0: number, x1: number, y1: number, [r, g, b]: number[], round = false) {
+    const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+    for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
+      if (round && ((x - cx) / (x1 - cx)) ** 2 + ((y - cy) / (y1 - cy)) ** 2 > 1) continue;
+      const i = (y * this.w + x) * 4;
+      this.px[i] = r; this.px[i + 1] = g; this.px[i + 2] = b;
+    }
+    return this;
+  }
   line(x0: number, y0: number, x1: number, y1: number, t: number, c = 20) {
     const n = Math.ceil(Math.hypot(x1 - x0, y1 - y0)) * 2;
     for (let k = 0; k <= n; k++) {
@@ -45,6 +55,27 @@ function solidPlan() {
   // lettering and a dimension line, which are not walls
   for (let i = 0; i < 6; i++) s.rect(180 + i * 18, 190, 184 + i * 18, 206).rect(180 + i * 18, 190, 192 + i * 18, 194);
   s.rect(100, 550, 700, 551);
+  return s;
+}
+
+/** A furnished colour plan inside a grey site boundary, with a garden, parked cars and painted windows. */
+function colourPlan() {
+  const s = new Sheet(800, 800), wood = [232, 215, 186], tile = [196, 198, 200], glass = [130, 205, 210];
+  s.rect(0, 0, 800, 18, 92).rect(0, 782, 800, 800, 92).rect(0, 0, 10, 800, 92).rect(790, 0, 800, 800, 92); // boundary wall
+  for (let k = 40; k < 800; k += 40) s.rect(10, k, 250, k + 1, 170).rect(k, 18, k + 1, 90, 170);               // paving
+  s.paint(12, 300, 250, 520, [205, 232, 180]);                                                              // lawn
+  for (const x of [40, 145]) s.paint(x, 560, x + 75, 760, [30, 42, 120], true).paint(x + 15, 610, x + 60, 640, [150, 235, 245]); // cars
+  s.paint(250, 100, 780, 700, wood).paint(646, 100, 780, 386, tile);
+  const wall = (x0: number, y0: number, x1: number, y1: number) => s.rect(x0, y0, x1, y1, 8);
+  wall(250, 100, 780, 112); wall(250, 688, 780, 700); wall(250, 100, 262, 700); wall(768, 100, 780, 700);
+  wall(262, 380, 780, 392); wall(500, 392, 512, 688); wall(640, 112, 652, 380);
+  s.paint(320, 100, 400, 112, glass).paint(680, 100, 740, 112, glass).paint(250, 180, 262, 300, glass).paint(768, 480, 780, 580, glass).paint(320, 688, 400, 700, glass);
+  // doors: gaps in the walls, each with its swing
+  s.paint(430, 380, 480, 392, wood).swing(430, 392, 50, 0).paint(640, 300, 652, 350, wood).swing(640, 300, 50, 90).paint(560, 380, 610, 392, wood).swing(560, 392, 50, 0).paint(560, 688, 610, 700, wood).swing(560, 688, 50, 270);
+  // furniture: beds, a sofa, a rug and dark plants
+  s.paint(290, 420, 400, 540, [150, 125, 105]).rect(290, 420, 400, 423, 60).rect(290, 537, 400, 540, 60).rect(290, 420, 293, 540, 60).rect(397, 420, 400, 540, 60);
+  s.rect(560, 460, 700, 510, 150).rect(560, 460, 700, 463, 70).rect(560, 460, 563, 510, 70);
+  s.paint(290, 130, 330, 170, [25, 60, 20], true).paint(700, 600, 745, 645, [30, 30, 28], true).paint(20, 320, 60, 360, [40, 45, 40], true);
   return s;
 }
 
@@ -98,6 +129,17 @@ describe('vectorizePlan', () => {
     const { p } = check(s);
     expect(p.rooms.length).toBe(1);
     expect(p.walls.some(w => Math.abs(w.x2 - w.x1) > 0.15 && Math.abs(w.z2 - w.z1) > 0.15)).toBe(true);
+  });
+
+  it('reads only the house from a furnished colour plan with a garden and cars', () => {
+    const s = colourPlan(), p = vectorizePlan(s.px, s.w, s.h);
+    expect(p.rooms.length).toBe(4);
+    expect(p.rooms.filter(r => r.kind === 'bath').length).toBe(1); // the tiled one
+    expect(p.crop.x).toBeGreaterThan(0.25); // garden and cars are left out
+    expect(p.crop.y).toBeGreaterThan(0.08);
+    expect(p.openings.filter(o => o.kind === 'window').length).toBe(5);
+    expect(p.openings.filter(o => o.kind === 'door').length).toBe(4);
+    expect(p.walls.length).toBeLessThanOrEqual(22);
   });
 
   it('finds nothing on a blank sheet', () => {

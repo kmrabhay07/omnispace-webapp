@@ -1,6 +1,6 @@
 import { FloorPlanWall } from '../../../core/models/design-project.model';
 import {
-  doorSwing, FloorPlanOpening, PlanPoint, roomClearArea, RoomZone, splitWallsAtOpenings, toFeet, WallLine
+  doorSwing, FloorPlanOpening, hitsWall, largestRect, PlanPoint, pointInRoom, roomClearArea, RoomZone, splitWallsAtOpenings, toFeet, WallLine
 } from '../../../core/utils/plan-geometry';
 
 export type ModelKind =
@@ -59,8 +59,9 @@ class RoomPlanner {
   private entries: PlanPoint[] = [];
   private taken: Rect[] = [];
 
-  constructor(readonly room: RoomZone, solid: WallLine[], windows: WallLine[], doors: { line: WallLine; nx: number; nz: number }[], widthFt: number, lengthFt: number) {
-    const c = roomClearArea(room);
+  /** Plans the clear part of a room, or another `area` of it. */
+  constructor(readonly room: RoomZone, solid: WallLine[], windows: WallLine[], doors: { line: WallLine; nx: number; nz: number }[], widthFt: number, lengthFt: number, area = roomClearArea(room)) {
+    const c = area;
     const r: Rect = { x0: (c.x - 0.5) * widthFt, z0: (c.z - 0.5) * lengthFt, x1: (c.x + c.width - 0.5) * widthFt, z1: (c.z + c.depth - 0.5) * lengthFt };
     this.rect = r;
 
@@ -303,7 +304,8 @@ function bedroom(p: RoomPlanner) {
   p.plant();
 }
 
-function kitchen(p: RoomPlanner) {
+/** The worktop with its fridge. */
+function cooking(p: RoomPlanner): boolean {
   const longest = Math.min(13, Math.max(p.w, p.d) - 0.1);
   for (let w = Math.floor(longest); w >= 4; w--) {
     const run = p.against('kitchen', w, 2.1, false, s => p.cornered(s) * 0.4 + p.byWindow(s, w) * 0.8 + p.fromDoor(s) * 0.1);
@@ -318,8 +320,13 @@ function kitchen(p: RoomPlanner) {
     });
     run.windows = spans;
     p.against('fridge', 3, 2.4, true, s => -Math.hypot(s.x - run.x, s.z - run.z) + (s.turn === turn ? 3 : 0), 0.02);
-    break;
+    return true;
   }
+  return false;
+}
+
+/** A dining table in the middle of the free floor. */
+function dining(p: RoomPlanner): boolean {
   const table = (w: number, d: number) => {
     let best: { x: number; z: number; turn: number; rect: Rect; value: number } | undefined;
     for (const turn of [0, Math.PI / 2]) {
@@ -336,8 +343,32 @@ function kitchen(p: RoomPlanner) {
     if (best) p.put('dining', best.x, best.z, best.turn, w, d);
     return !!best;
   };
-  if (p.w * p.d > 90) [[6, 6.4], [4.4, 6], [3, 5.6]].some(([w, d]) => table(w, d));
+  return p.w * p.d > 90 && [[6, 6.4], [4.4, 6], [3, 5.6]].some(([w, d]) => table(w, d));
+}
+
+function kitchen(p: RoomPlanner) {
+  cooking(p);
+  dining(p);
   p.plant();
+}
+
+/** The parts of a room that its furniture leaves free, largest first, as fractions of the plan. */
+function freeAreas(room: RoomZone, items: PlacedModel[], solid: WallLine[], widthFt: number, lengthFt: number) {
+  const cell = 0.5, cols = Math.ceil((room.width * widthFt) / cell), rows = Math.ceil((room.depth * lengthFt) / cell);
+  const label = new Int16Array(cols * rows), found: { x: number; z: number; width: number; depth: number }[] = [];
+  const used = items.filter(i => i.kind !== 'art').map(i => rectOf(i.x + widthFt / 2, i.z + lengthFt / 2, i.w, i.d, i.turn));
+  for (let i = 0; i < label.length; i++) {
+    const x = room.x * widthFt + ((i % cols) + 0.5) * cell, z = room.z * lengthFt + (Math.floor(i / cols) + 0.5) * cell;
+    if (pointInRoom(room, x / widthFt, z / lengthFt) && !used.some(u => x > u.x0 - 1.6 && x < u.x1 + 1.6 && z > u.z0 - 1.6 && z < u.z1 + 1.6)
+      && !hitsWall(solid, x - widthFt / 2, z - lengthFt / 2, 0)) label[i] = 1;
+  }
+  while (found.length < 4) {
+    const r = largestRect(label, cols, 1, { c0: 0, c1: cols - 1, r0: 0, r1: rows - 1 });
+    if (Math.min(r.w, r.h) * cell < 7) break;
+    for (let y = r.r; y < r.r + r.h; y++) label.fill(0, y * cols + r.c, y * cols + r.c + r.w);
+    found.push({ x: room.x + (r.c * cell) / widthFt, z: room.z + (r.r * cell) / lengthFt, width: (r.w * cell) / widthFt, depth: (r.h * cell) / lengthFt });
+  }
+  return found;
 }
 
 function study(p: RoomPlanner) {
@@ -379,7 +410,17 @@ export function furnishRooms(walls: FloorPlanWall[], openings: FloorPlanOpening[
   return rooms.flatMap(room => {
     const planner = new RoomPlanner(room, solid, windows, doors, widthFt, lengthFt);
     if (Math.min(planner.w, planner.d) >= 3) PLANS[room.kind](planner);
-    return planner.items;
+    // A large living room in a house without a kitchen is an open plan: it gets the kitchen and the dining table too
+    if (room.kind !== 'living' || room.areaRatio * widthFt * lengthFt < 330 || rooms.some(r => r.kind === 'kitchen')) return planner.items;
+    const parts = freeAreas(room, planner.items, solid, widthFt, lengthFt).map(area => {
+      const plan = () => new RoomPlanner(room, solid, windows, doors, widthFt, lengthFt, area), trial = plan();
+      cooking(trial);
+      const run = trial.items.find(i => i.kind === 'kitchen'), fridge = trial.items.find(i => i.kind === 'fridge');
+      // The best kitchen has a long worktop with the fridge close by
+      return { p: plan(), value: run ? run.w - (fridge ? Math.max(0, Math.hypot(fridge.x - run.x, fridge.z - run.z) - run.w / 2 - 2) : 3) : -Infinity };
+    }).sort((a, b) => b.value - a.value).map(c => c.p);
+    if (parts.length && cooking(parts[0])) [...parts.slice(1), parts[0]].some(dining);
+    return [planner, ...parts].flatMap(p => p.items);
   });
 }
 

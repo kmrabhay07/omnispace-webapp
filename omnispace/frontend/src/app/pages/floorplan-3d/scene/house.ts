@@ -87,7 +87,7 @@ export function buildHouse(plan: HousePlan, style: HouseStyle, lib: MaterialLibr
   const openings = o.showOpenings ? plan.openings : [];
   const lines = plan.walls.map(x => toFeet(x, w, l));
   const group = new THREE.Group(), b = new Batch(), panes = new Batch();
-  const outline = houseOutline(plan.walls, plan.openings, w, l).map(p => ({ x: (p.x - 0.5) * w, z: (p.z - 0.5) * l }));
+  const outline = houseOutline(plan.walls, plan.openings, w, l, plan.rooms).map(p => ({ x: (p.x - 0.5) * w, z: (p.z - 0.5) * l }));
 
   const paint = lib.surface('plaster', o.wallColor), tiled = lib.surface('wallTiles', style.bathTile), facade = lib.surface('stucco', style.facade);
   const cut = lib.plain(style.cut, { roughness: 0.8 }), white = lib.plain(style.skirting, { roughness: 0.42 }), frame = lib.plain(style.frame, { roughness: 0.38, metalness: 0.2 });

@@ -1,14 +1,18 @@
 import { FloorPlanWall } from '../models/design-project.model';
-import { detectRooms, FloorPlanOpening, RoomZone } from './plan-geometry';
+import { detectRooms, FloorPlanOpening, houseOutline, pointInRoom, polygonArea, ROOM_LABELS, RoomZone } from './plan-geometry';
 
 /**
  * Turns the pixels of a 2D floor plan into walls, doors, windows and rooms.
  *
  * 1. Ink is separated from paper, and the wall thickness of this drawing is measured.
+ *    Coloured plans are also read by their black and grey parts alone, which leaves out
+ *    furniture, cars, plants and lawns.
  * 2. Everything thinner than a wall (text, furniture, door swings, dimensions) is dropped.
  *    Plans whose walls are drawn as two parallel lines have the space between them filled.
  * 3. Wall centre lines are read from what is left; slanted walls are fitted separately.
  * 4. Gaps in walls become doors or windows depending on what is drawn in the gap.
+ * 5. Of all the readings tried, the one that looks most like a building is kept: much floor
+ *    in enclosed rooms, few scraps, and walls that take up only a small part of the plan.
  */
 export interface VectorPlan {
   walls: FloorPlanWall[];
@@ -32,15 +36,24 @@ const median = (list: number[]) => (list.length ? [...list].sort((a, b) => a - b
 export function vectorizePlan(rgba: Uint8ClampedArray, W: number, H: number, threshold?: number): VectorPlan {
   const { lum, inverted } = luminance(rgba, W, H);
   const lines = thinLines(lum, W, H); // glass and door swings are often too pale to count as ink
-  if (threshold) return convert(rgba, lum, lines, inverted, W, H, threshold).plan;
+  const colours = colourful(rgba, W, H), vivid = colours.share > 0.03;
+  const read = (level: number, skip?: Uint8Array) => convert(rgba, lum, skip, lines, inverted, W, H, level, vivid);
 
   // Drawings differ in how dark their walls are, so try several levels and keep the
   // one that explains the most of the building as enclosed rooms.
-  let best: { plan: VectorPlan; score: number } | undefined;
-  for (const level of [...new Set([90, 130, 165, 200, otsu(lum)])]) {
-    const result = convert(rgba, lum, lines, inverted, W, H, level);
-    if (!best || result.score > best.score + 0.02) best = result;
-  }
+  let best: { plan: VectorPlan; score: number; sound: boolean } | undefined;
+  const attempt = (levels: number[], skip?: Uint8Array) => {
+    for (const level of threshold ? [threshold] : new Set(levels)) {
+      const result = read(level, skip);
+      if (!best || result.score > best.score + 0.02) best = result;
+      if (result.sound) { best = result; return; }
+    }
+  };
+  // Coloured plans mostly have black walls. Going from dark to light, the first reading that makes a
+  // sound house is the right one: lighter ones only add furniture, garden edges and site boundaries.
+  if (vivid) attempt([50, 70, 90, 130, 165, 200, otsu(lum)], colours.mask);
+  // Walls may themselves be coloured: then the plan does not read well without its colours.
+  if (!best || (!best.sound && best.score < 1)) attempt([90, 130, 165, 200, otsu(lum)]);
   return best!.plan;
 }
 
@@ -53,9 +66,21 @@ function luminance(rgba: Uint8ClampedArray, W: number, H: number) {
   const edge: number[] = [];
   for (let x = 0; x < W; x += 3) edge.push(lum[x], lum[(H - 1) * W + x]);
   for (let y = 0; y < H; y += 3) edge.push(lum[y * W], lum[y * W + W - 1]);
-  const inverted = median(edge) < 110; // light lines on a dark sheet
+  // Light lines on a dark sheet: dark all over, not just round the edge like a plan with a site boundary
+  const inverted = median(edge) < 110 && median(Array.from(lum.filter((_, i) => i % 97 === 0))) < 110;
   if (inverted) for (let i = 0; i < lum.length; i++) lum[i] = 255 - lum[i];
   return { lum, inverted };
+}
+
+/** Pixels with a clear colour of their own, and how much of the picture they cover. */
+function colourful(rgba: Uint8ClampedArray, W: number, H: number) {
+  const mask = new Uint8Array(W * H);
+  let n = 0;
+  for (let i = 0; i < mask.length; i++) {
+    const r = rgba[i * 4], g = rgba[i * 4 + 1], b = rgba[i * 4 + 2];
+    if (Math.max(r, g, b) - Math.min(r, g, b) > 38 && rgba[i * 4 + 3] > 40) { mask[i] = 1; n++; }
+  }
+  return { mask, share: n / mask.length };
 }
 
 function otsu(lum: Uint8Array): number {
@@ -269,7 +294,7 @@ function wallMask(ink: Uint8Array, W: number, H: number): { mask: Uint8Array; T:
 }
 
 /** Removes leftovers that are not part of the building: lettering, symbols, title blocks. */
-function dropStrays(mask: Uint8Array, W: number, H: number, T: number) {
+function dropStrays(mask: Uint8Array, W: number, H: number, T: number, vivid: boolean) {
   const list = blobs(mask, W, H);
   if (!list.length) return;
   const size = (b: Blob) => Math.max(b.x1 - b.x0, b.y1 - b.y0) + 1;
@@ -292,7 +317,8 @@ function dropStrays(mask: Uint8Array, W: number, H: number, T: number) {
     const outside = b.x1 < box.x0 || b.x0 > box.x1 || b.y1 < box.y0 || b.y0 > box.y1;
     const w = b.x1 - b.x0 + 1, h = b.y1 - b.y0 + 1;
     const solid = b.pixels.length / (w * h);
-    const small = size(b) < T * 3.5 && (Math.min(w, h) < T * 0.6 || solid < 0.75 || b.pixels.length < T * T * 0.7);
+    const small = size(b) < T * 3.5 && (Math.min(w, h) < T * 0.6 || solid < (vivid ? 0.5 : 0.75) || // coloured plans are cleaned up later, so corner posts can stay
+       b.pixels.length < T * T * 0.7);
     if (outside || small) for (const i of b.pixels) mask[i] = 0;
   }
 }
@@ -403,7 +429,7 @@ function findOpenings(rgba: Uint8ClampedArray, ink: Uint8Array, mask: Uint8Array
   }
   const plan = Math.max(bx1 - bx0, by1 - by0, 1);
   const minGap = Math.max(T * 1.1, plan * 0.022), maxDoor = plan * 0.17, maxWindow = plan * 0.36;
-  const gaps: (Gap & { sure: boolean; len: number })[] = [];
+  const gaps: (Gap & { sure: boolean; len: number; pane: boolean })[] = [];
 
   /** Share of a door swing (quarter circle) that is actually drawn beside the gap. */
   const swingDrawn = (x: number, y: number, ux: number, uy: number, g: number) => {
@@ -426,6 +452,12 @@ function findOpenings(rgba: Uint8ClampedArray, ink: Uint8Array, mask: Uint8Array
       }
     }
     return best;
+  };
+
+  /** Coloured plans paint their windows pale blue or cyan. */
+  const glass = (x: number, y: number) => {
+    const p = (clamp(Math.floor(y), 0, H - 1) * W + clamp(Math.floor(x), 0, W - 1)) * 4;
+    return rgba[p + 2] - rgba[p] > 8 && rgba[p + 1] - rgba[p] > 12 && rgba[p + 2] > 130;
   };
 
   /** Does this side of the gap look straight out of the building? */
@@ -493,18 +525,24 @@ function findOpenings(rgba: Uint8ClampedArray, ink: Uint8Array, mask: Uint8Array
       const mx0 = ex + (dx * g) / 2, my0 = ey + (dy * g) / 2;
       const outer = opensOut(mx0, my0, -dy, dx) || opensOut(mx0, my0, dy, -dx);
       const isLined = lined > 0.85;
-      const swing = g <= maxDoor * 1.2 && swingDrawn(ex, ey, dx, dy, g) >= 0.7;
-      if (!swing) {
+      let blue = 0;
+      for (let d = 1; d < g; d++) if (glass(ex + dx * d, ey + dy * d)) blue++;
+      const pane = blue > g * 0.6;
+      const swing = !pane && g <= maxDoor * 1.2 && swingDrawn(ex, ey, dx, dy, g) >= 0.7;
+      if (!swing && !pane) {
         if (corner && !(isLined && outer && g < plan * 0.25)) continue;
         if (!outer && g > maxDoor) continue;
       }
-      const gap = { x1: ex, y1: ey, x2: ex + dx * g, y2: ey + dy * g, t: s.t, kind: (!swing && outer && (isLined || g > maxDoor) ? 'window' : 'door') as Gap['kind'], swing, sure: swing || (outer && (isLined || g > maxDoor)), len: g };
+      const gap = { x1: ex, y1: ey, x2: ex + dx * g, y2: ey + dy * g, t: s.t, kind: (pane || (!swing && outer && (isLined || g > maxDoor)) ? 'window' : 'door') as Gap['kind'], swing, sure: pane || swing || (outer && (isLined || g > maxDoor)), len: g, pane };
       const mx = (gap.x1 + gap.x2) / 2, my = (gap.y1 + gap.y2) / 2;
       const twin = gaps.find(o => Math.hypot((o.x1 + o.x2) / 2 - mx, (o.y1 + o.y2) / 2 - my) < Math.max(T, Math.min(o.len, g) * 0.5));
       if (!twin) gaps.push(gap);
       else if (gap.sure && !twin.sure) Object.assign(twin, gap);
       if (gap.sure || g < maxDoor) close(gap);
   }
+
+  // Where the windows are painted, an unpainted gap of door width is a way in.
+  if (gaps.filter(o => o.pane).length >= 3) for (const o of gaps) if (!o.pane && o.len <= maxDoor) o.kind = 'door';
 
   // An empty gap much wider than this plan's doors is an open passage, not a door.
   const typical = median(gaps.filter(o => o.kind === 'door' && (o.swing || o.len < plan * 0.12)).map(o => o.len));
@@ -541,21 +579,111 @@ function findOpenings(rgba: Uint8ClampedArray, ink: Uint8Array, mask: Uint8Array
   return openings;
 }
 
-function convert(rgba: Uint8ClampedArray, lum: Uint8Array, lines: Uint8Array, inverted: boolean, W: number, H: number, threshold: number): { plan: VectorPlan; score: number } {
+/** Distance from a point to the face of a wall. */
+function away(x: number, y: number, s: Seg): number {
+  const dx = s.x2 - s.x1, dy = s.y2 - s.y1, k = clamp(((x - s.x1) * dx + (y - s.y1) * dy) / (dx * dx + dy * dy || 1), 0, 1);
+  return Math.hypot(x - s.x1 - dx * k, y - s.y1 - dy * k) - s.t / 2;
+}
+
+/** For each wall: the box x0, y0, x1, y1 around everything it is joined to, by touching or through openings. */
+function joined(segs: Seg[], gaps: Gap[], T: number): number[][] {
+  const all: Seg[] = [...segs, ...gaps], group = all.map((_, i) => i);
+  const root = (i: number): number => (group[i] === i ? i : (group[i] = root(group[i])));
+  all.forEach((a, i) => all.forEach((b, j) => {
+    if (i !== j && Math.min(away(a.x1, a.y1, b), away(a.x2, a.y2, b)) < T * 0.5) group[root(i)] = root(j);
+  }));
+  const boxes = new Map<number, number[]>();
+  all.forEach((s, i) => {
+    const b = boxes.get(root(i)) ?? [Infinity, Infinity, -Infinity, -Infinity];
+    boxes.set(root(i), [Math.min(b[0], s.x1, s.x2), Math.min(b[1], s.y1, s.y2), Math.max(b[2], s.x1, s.x2), Math.max(b[3], s.y1, s.y2)]);
+  });
+  return segs.map((_, i) => boxes.get(root(i))!);
+}
+
+/** Drops dark spots that are not walls, such as plants: small groups standing free in a room, and stubs leading nowhere. */
+function dropLoose(segs: Seg[], gaps: Gap[], T: number): Seg[] {
+  const boxes = joined(segs, gaps, T);
+  const firm = [...segs.filter(s => segLen(s) > T * 4), ...gaps]; // what a short piece of wall can lean on
+  const free = (x: number, y: number) => firm.every(s => away(x, y, s) > T * 0.6);
+  return segs.filter((s, i) => {
+    const b = boxes[i];
+    if (Math.max(b[2] - b[0], b[3] - b[1]) <= T * 5) return false;
+    return segLen(s) > T * 4 || !(free(s.x1, s.y1) || free(s.x2, s.y2));
+  });
+}
+
+/** Openings that still have a wall at both ends. */
+const hung = (gaps: Gap[], segs: Seg[], T: number) =>
+  gaps.filter(g => [[g.x1, g.y1], [g.x2, g.y2]].every(([x, y]) => segs.some(s => away(x, y, s) < T * 0.8)));
+
+/** Coloured plans show bathrooms with a grey or white floor while the other rooms have a warm one. */
+function nameByFloor(rgba: Uint8ClampedArray, rooms: RoomZone[], cx: number, cy: number, cw: number, ch: number, W: number, planSqFt: number) {
+  const plain = rooms.map(r => {
+    let n = 0, all = 0;
+    for (let i = 1; i < 24; i++) for (let j = 1; j < 24; j++) {
+      const x = r.x + (r.width * i) / 24, z = r.z + (r.depth * j) / 24;
+      if (!pointInRoom(r, x, z)) continue;
+      const p = (Math.floor(cy + z * ch) * W + Math.floor(cx + x * cw)) * 4, c = [rgba[p], rgba[p + 1], rgba[p + 2]];
+      all++;
+      if (Math.max(...c) - Math.min(...c) < 14) n++;
+    }
+    return n / Math.max(1, all);
+  });
+  const warm = rooms.reduce((sum, r, i) => sum + (plain[i] < 0.5 ? r.areaRatio : 0), 0);
+  if (warm < rooms.reduce((sum, r) => sum + r.areaRatio, 0) * 0.5) return; // floors are not coloured here
+  rooms.forEach((r, i) => {
+    const area = r.areaRatio * planSqFt;
+    if (plain[i] > 0.65 && area < 130) r.kind = 'bath';
+    else if (r.kind === 'bath' && plain[i] < 0.35 && area > 45) r.kind = 'study';
+  });
+  const count = new Map<string, number>();
+  for (const r of rooms) {
+    const n = (count.get(r.kind) ?? 0) + 1;
+    count.set(r.kind, n);
+    r.label = ROOM_LABELS[r.kind] + (n > 1 ? ` ${n}` : '');
+  }
+}
+
+/** Drops walls that stand beside no room at all: site boundaries, neighbours, garden edges. */
+function keepBuilding(segs: Seg[], gaps: Gap[], W: number, H: number, T: number): { segs: Seg[]; gaps: Gap[] } {
+  segs = dropLoose(segs, gaps, T);
+  gaps = hung(gaps, segs, T);
+  const ft = 40 / Math.max(W, H), side = Math.min(W, H); // only roughly to scale, which is enough to find rooms
+  const norm = (s: Seg) => ({ x1: clamp(s.x1 / W, 0, 1), z1: clamp(s.y1 / H, 0, 1), x2: clamp(s.x2 / W, 0, 1), z2: clamp(s.y2 / H, 0, 1), thickness: s.t / side });
+  const rooms = detectRooms(segs.map(norm), gaps.map(g => ({ ...norm(g), kind: g.kind })), W * ft, H * ft);
+  if (rooms.length < 2) return { segs, gaps };
+  const beside = (s: Seg) => {
+    const len = segLen(s) || 1, ux = (s.x2 - s.x1) / len, uy = (s.y2 - s.y1) / len, off = s.t / 2 + T * 0.8;
+    for (let k = 0; k <= 8; k++) {
+      const x = s.x1 + ((s.x2 - s.x1) * k) / 8, y = s.y1 + ((s.y2 - s.y1) * k) / 8;
+      for (const o of [-off, off]) if (rooms.some(r => pointInRoom(r, (x - uy * o) / W, (y + ux * o) / H))) return true;
+    }
+    return false;
+  };
+  // Small groups count only inside a room larger than themselves; elsewhere they are parked cars and the like.
+  const boxes = joined(segs, gaps, T), area = (b: number[]) => ((b[2] - b[0]) * (b[3] - b[1])) / (W * H);
+  const main = Math.max(...boxes.map(area));
+  const indoors = (b: number[]) => rooms.some(r => r.areaRatio > area(b) && pointInRoom(r, (b[0] + b[2]) / 2 / W, (b[1] + b[3]) / 2 / H));
+  segs = segs.filter((s, i) => beside(s) && (area(boxes[i]) > main * 0.15 || indoors(boxes[i])));
+  return { segs, gaps: hung(gaps, segs, T) };
+}
+
+function convert(rgba: Uint8ClampedArray, lum: Uint8Array, skip: Uint8Array | undefined, lines: Uint8Array, inverted: boolean, W: number, H: number, threshold: number, vivid: boolean): { plan: VectorPlan; score: number; sound: boolean } {
   const ink = new Uint8Array(W * H);
-  for (let i = 0; i < ink.length; i++) if (lum[i] < threshold) ink[i] = 1;
+  for (let i = 0; i < ink.length; i++) if (lum[i] < threshold && !skip?.[i]) ink[i] = 1;
   eraseText(ink, W, H);
   const { mask, T, hollow } = wallMask(ink, W, H);
-  dropStrays(mask, W, H, T);
+  dropStrays(mask, W, H, T, vivid);
   const across = horizontalWalls(mask, W, H, T);
   const down = horizontalWalls(transpose(mask, W, H), H, W, T).map(s => ({ x1: s.y1, y1: s.x1, x2: s.y2, y2: s.x2, t: s.t }));
   let segs = [...across, ...down];
   segs.push(...slantedWalls(mask, segs, W, H, T));
   segs = segs.sort((a, b) => segLen(b) - segLen(a)).slice(0, 280);
   if (!segs.length) {
-    return { score: 0, plan: { walls: [], openings: [], rooms: [], crop: { x: 0, y: 0, width: 1, height: 1 }, widthFt: 36, lengthFt: clamp(Math.round((36 * H) / W), 12, 100), threshold, scaledFromDoors: false } };
+    return { score: 0, sound: false, plan: { walls: [], openings: [], rooms: [], crop: { x: 0, y: 0, width: 1, height: 1 }, widthFt: 36, lengthFt: clamp(Math.round((36 * H) / W), 12, 100), threshold, scaledFromDoors: false } };
   }
-  const gaps = findOpenings(rgba, lines, mask, segs, W, H, T, hollow);
+  let gaps = findOpenings(rgba, lines, mask, segs, W, H, T, hollow);
+  if (vivid) ({ segs, gaps } = keepBuilding(segs, gaps, W, H, T));
 
   // Crop to the building so margins and title blocks do not become part of the house.
   const xs = segs.flatMap(s => [s.x1 - s.t / 2, s.x2 + s.t / 2]), ys = segs.flatMap(s => [s.y1 - s.t / 2, s.y2 + s.t / 2]);
@@ -583,10 +711,25 @@ function convert(rgba: Uint8ClampedArray, lum: Uint8Array, lines: Uint8Array, in
   const openings: FloorPlanOpening[] = gaps.map(g => ({ ...norm(g), kind: g.kind }));
   const rooms = detectRooms(walls, openings, widthFt, lengthFt);
 
-  const covered = Math.min(1, rooms.reduce((sum, r) => sum + r.areaRatio, 0));
-  const score = covered + Math.min(rooms.length, 10) * 0.03 + Math.min(gaps.filter(g => g.swing).length, 8) * 0.015 - segs.filter(s => segLen(s) < T * 2.5).length * 0.005;
+  if (vivid) nameByFloor(rgba, rooms, cx, cy, cw, ch, W, widthFt * lengthFt);
+
+  const inRooms = Math.min(1, rooms.reduce((sum, r) => sum + r.areaRatio, 0));
+  const scraps = segs.filter(s => segLen(s) < T * 2.5).length, swung = Math.min(swings.length, 8) * 0.015;
+  let sound = false, score = inRooms + Math.min(rooms.length, 10) * 0.03 + swung - scraps * 0.005;
+  if (vivid) {
+    // Furnished and landscaped plans: judge how well the rooms fill the house, not the picture with its garden and street.
+    const house = Math.abs(polygonArea(houseOutline(walls, openings, widthFt, lengthFt)));
+    // Walls take up a tenth or so of a real plan; much more means that furniture was read as walls.
+    const wallShare = segs.reduce((sum, s) => sum + segLen(s) * s.t, 0) / (cw * ch);
+    const slanted = segs.filter(s => Math.min(Math.abs(s.x2 - s.x1), Math.abs(s.y2 - s.y1)) > segLen(s) * 0.05).length;
+    const clutter = Math.max(0, wallShare - 0.2) * 2 + Math.max(0, slanted - 3) * 0.02 + (scraps / segs.length) * 0.6 + Math.max(0, segs.length - 60) * 0.004;
+    const quality = Math.min(1, inRooms / Math.max(house, inRooms, 0.05)) + Math.min(rooms.length, 8) * 0.02 + swung - clutter;
+    const size = Math.sqrt((cw * ch) / (W * H)); // against readings that find only a corner of the house
+    score = quality + size * 0.4;
+    sound = quality >= 1 && rooms.length >= 4 && size > 0.45;
+  }
   return {
-    score,
+    score, sound,
     plan: {
       walls, openings, rooms, widthFt, lengthFt, scaledFromDoors,
       threshold: inverted ? 255 - threshold : threshold,

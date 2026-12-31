@@ -203,7 +203,7 @@ function simplifyLoop(loop: PlanPoint[], tolerance: number): PlanPoint[] {
 }
 
 /** Largest axis-aligned rectangle made only of cells with this label. */
-function largestRect(label: Int16Array, cols: number, id: number, box: { c0: number; c1: number; r0: number; r1: number }) {
+export function largestRect(label: Int16Array, cols: number, id: number, box: { c0: number; c1: number; r0: number; r1: number }) {
   const heights = new Int32Array(cols + 1);
   let best = { c: box.c0, r: box.r0, w: 1, h: 1, area: 0 };
   for (let r = box.r0; r <= box.r1; r++) {
@@ -547,8 +547,11 @@ export function doorSwing(op: FloorPlanOpening, lines: WallLine[], rooms: RoomZo
   return { hinge, nx, nz, into: side > 0 ? a : b, from: side > 0 ? b : a };
 }
 
-/** Outline of the whole house including its walls, as fractions of the plan. Falls back to the walls' bounding box. */
-export function houseOutline(walls: FloorPlanWall[], openings: FloorPlanOpening[], widthFt: number, lengthFt: number): PlanPoint[] {
+/**
+ * Outline of the whole house including its walls, as fractions of the plan. Falls back to the walls' bounding box.
+ * Known rooms always count as indoors, even where a hairline gap is left in their walls.
+ */
+export function houseOutline(walls: FloorPlanWall[], openings: FloorPlanOpening[], widthFt: number, lengthFt: number, rooms: RoomZone[] = []): PlanPoint[] {
   if (!walls.length) return [];
   const half = Math.max(...walls.map(w => wallThicknessFt(w.thickness, widthFt, lengthFt))) / 2;
   const xs = walls.flatMap(w => [w.x1, w.x2]), zs = walls.flatMap(w => [w.z1, w.z2]);
@@ -568,6 +571,13 @@ export function houseOutline(walls: FloorPlanWall[], openings: FloorPlanOpening[
   }
   for (const gap of facingGaps(walls, widthFt, lengthFt, Math.min(11, Math.max(widthFt, lengthFt) * 0.3))) {
     stampSegment(g, gap.x1 + off, gap.z1 + off, gap.x2 + off, gap.z2 + off, half);
+  }
+  for (const room of rooms) {
+    const c0 = Math.floor((room.x * widthFt + off) * res), c1 = Math.ceil(((room.x + room.width) * widthFt + off) * res);
+    const r0 = Math.floor((room.z * lengthFt + off) * res), r1 = Math.ceil(((room.z + room.depth) * lengthFt + off) * res);
+    for (let r = Math.max(1, r0); r < Math.min(rows - 1, r1); r++) for (let c = Math.max(1, c0); c < Math.min(cols - 1, c1); c++) {
+      if (pointInRoom(room, ((c + 0.5) / res - off) / widthFt, ((r + 0.5) / res - off) / lengthFt)) g.solid[r * cols + c] = 1;
+    }
   }
   const label = new Int16Array(cols * rows).fill(1);
   const queue = [0];

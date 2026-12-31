@@ -630,6 +630,11 @@ export class Floorplan3dComponent implements AfterViewInit, OnDestroy {
         sum += far;
         if (!side) ahead = far;
       }
+      // Nothing close by at the edges of the picture: a door leaf or a wall there hides half of the room
+      for (const side of [-0.7, 0.7]) for (const near of [0.8, 1.6, 2.4]) {
+        const px = x - Math.sin(yaw + side) * near, pz = z - Math.cos(yaw + side) * near;
+        if (hitsWall(tall, px, pz, 0.15)) { sum -= near < 1 ? 12 : near < 2 ? 8 : 4; break; }
+      }
       return ahead < 3 ? sum - 12 : sum; // not with the nose against something
     };
     let best = { ...this.freeSpot(middle), yaw: 0, value: 0 };

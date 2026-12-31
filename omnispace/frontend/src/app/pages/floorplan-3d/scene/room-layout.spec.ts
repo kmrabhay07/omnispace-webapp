@@ -1,4 +1,4 @@
-import { doorSwing, hitsWall, houseOutline, joinWallEnds, polygonArea, roomClearArea, roomStops, toFeet, tourRoute, walkBarriers } from '../../../core/utils/plan-geometry';
+import { detectRooms, doorSwing, hitsWall, houseOutline, joinWallEnds, polygonArea, roomClearArea, roomStops, toFeet, tourRoute, walkBarriers } from '../../../core/utils/plan-geometry';
 import { getInbuiltDesign, INBUILT_PRESETS } from '../inbuilt-designs';
 import { furnishRooms, furnitureBarriers, PlacedModel } from './room-layout';
 
@@ -51,6 +51,17 @@ describe('furnishRooms', () => {
     }
   });
 
+  it('gives an open-plan house without a kitchen room a place to cook and to eat', () => {
+    const side = (x1: number, z1: number, x2: number, z2: number) => ({ x1, z1, x2, z2, thickness: 0.02 });
+    const walls = [side(0, 0, 1, 0), side(1, 0, 1, 1), side(1, 1, 0, 1), side(0, 1, 0, 0), side(0.65, 1, 0.65, 0.62)];
+    const openings = [{ x1: 0.3, z1: 1, x2: 0.4, z2: 1, kind: 'door' as const, thickness: 0.02 }];
+    const rooms = detectRooms(walls, openings, 34, 30);
+    expect(rooms.map(r => r.kind)).toEqual(['living']);
+    const kinds = furnishRooms(walls, openings, rooms, 34, 30).map(i => i.kind);
+    for (const need of ['sofa', 'media', 'kitchen', 'fridge', 'dining']) expect(kinds).toContain(need);
+    expect(kinds.filter(k => k === 'kitchen').length).toBe(1);
+  });
+
   it('manages odd plans without walls, doors or sensible sizes', () => {
     const room = { ...plans[0].rooms[0], x: 0, z: 0, width: 1, depth: 1 };
     for (const kind of ['living', 'bedroom', 'kitchen', 'study', 'bath', 'hall'] as const) {
@@ -68,6 +79,14 @@ describe('house shell', () => {
       expect(area / inner, d.key).toBeGreaterThan(0.99);
       expect(area / inner, d.key).toBeLessThan(1.08);
     }
+  });
+
+  it('keeps a room indoors when its wall has a hairline gap', () => {
+    const side = (x1: number, z1: number, x2: number, z2: number) => ({ x1, z1, x2, z2, thickness: 0.02 });
+    const walls = [side(0.1, 0.1, 0.9, 0.1), side(0.9, 0.1, 0.9, 0.9), side(0.86, 0.9, 0.1, 0.9), side(0.1, 0.9, 0.1, 0.1), side(0.5, 0.1, 0.5, 0.9)];
+    const rooms = detectRooms(walls, [], 40, 30), area = Math.abs(polygonArea(houseOutline(walls, [], 40, 30, rooms)));
+    expect(rooms.length).toBe(2);
+    expect(area).toBeGreaterThan(0.62);
   });
 
   it('closes corners by lengthening walls to the outer face of their neighbour', () => {
